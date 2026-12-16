@@ -1,0 +1,10 @@
+/* Neutral greys with no blue cast, for when the yard's blue feels like too much. */
+[data-theme="graphite"] {
+  --theme-name: "Graphite";
+  --bg0: #1b1b1e; --panel0: #232327; --panel2: #29292e; --line: #34343a; --text: #ececef; --muted: #a0a0a8;
+  --green: #4cc26c; --amber: #e2a73c; --red: #f26d6d; --dim: #6d6d75; --field: #66666e; --blue: #8ab4f8; --purple: #a371f7;
+  --sel: #303036; --accent-bg: #27324a; --accent-line: #3d5584; --peer-bg: #202329; --quote: #d2d2d8;
+  --warn-bg: #3a2f12; --err-bg: #3d1c1f; --idle: #4a875a;
+  --primary: #2f7d46; --primary-line: #4cc26c; --stop: #b83a3a; --shadow: #000a; --scrim: #000a;
+  --r1: 7px; --r2: 9px; --r3: 12px;
+}

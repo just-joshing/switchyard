@@ -1,0 +1,58 @@
+/* Phones and touchscreens: the sidebar over the whole screen, and controls a finger can hit. */
+/* Phone: the sidebar opens over the whole screen, its list above and the icon bar along the
+   bottom, and a canvas takes the thread's place rather than squeezing in beside it. */
+@media (max-width: 600px) {
+  .app { --list: 100vw; }
+  .session-head { padding: 8px 10px; }
+  .session-head > .muted { display: none; }
+  /* No timeline: its marks are too small to tap and sit where Android's back swipe starts. */
+  .transcript { padding: 12px 10px; }
+  .timeline { display: none; }
+  .composer { padding: 8px 10px 10px; }
+  .split.with-canvas > .thread { display: none; }
+  /* Each header's list button opens the sidebar instead. */
+  .app.slim { --rail: 0px; }
+  /* The cell stays in the grid, empty, so the conversation keeps its own column. */
+  .rail-cell:not(.open) > * { display: none; }
+  .rail-cell.open { position: fixed; inset: 0; z-index: 20; flex-direction: column-reverse; }
+  /* The tools wrap onto a second row when a finger-sized bar can't fit them beside the tabs. */
+  .rail-cell.open > .bar { width: auto; flex-direction: row; flex-wrap: wrap; padding: 0 6px; border-right: 0; border-top: 1px solid var(--line); }
+  .rail-cell.open > .rail.peek { position: static; width: auto; flex: 1; box-shadow: none; animation: none; border-right: 0; }
+  .bar-logo, .bar .fold, .bar .local-servers { display: none; }
+  .bar-tabs { flex: none; flex-direction: row; width: auto; overflow: visible; padding: 4px 0; }
+  .bar-drop { left: calc(var(--at) - 1px); right: auto; top: 4px; bottom: 4px; width: 2px; height: auto; }
+  .bar .rail-bottom, .bar .rail-foot { flex-direction: row; width: auto; padding: 0; margin-left: auto; }
+  .bar button.tab.on::before { left: 9px; right: 9px; top: auto; bottom: -4px; width: auto; height: 3px; }
+  .notices-pop, .status-pop { left: auto; right: 0; bottom: calc(100% + 6px); width: min(300px, calc(100vw - 16px)); }
+  .session-head { padding-left: 4px; }
+}
+.list-button { position: relative; flex: none; display: grid; place-items: center; padding: 0; width: 40px; height: 36px; color: var(--text); }
+/* Centered by hand: .ghost buttons left-align their text, and the count inherits it. */
+.list-ask { position: absolute; top: 1px; right: 1px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--amber); color: var(--bg0); font-size: 11px; font-weight: 700; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+.list-close { margin-left: auto; font-size: 22px; line-height: 1; padding: 4px 12px; }
+
+/* Touchscreens: controls a finger can hit. Platform guidance is 44 to 48px, so targets get 44px
+   of height (and width, for icons), and small text grows a step. */
+@media (pointer: coarse) {
+  button:not(.link, .tick, .picture), select, .rail :is(.effort, .sess), summary { min-height: 44px; }
+  summary { display: flex; align-items: center; gap: 6px; }
+  /* A 44px row would pad the bubble's first line, so its tap area spills over the bubble's padding instead. */
+  .msg.user details.answer-to > summary { min-height: 0; position: relative; }
+  .msg.user details.answer-to > summary::before { content: ""; position: absolute; inset: -8px -12px -2px; }
+  button.small, .small-text, .sess { font-size: 14px; }
+  button.small { padding: 6px 12px; }
+  :is(.rail-foot, .session-head) > button, .session-head .menu-wrap > button, .sess .close-sess, .list-button { min-width: 44px; min-height: 44px; }
+  .rail-foot svg { width: 20px; height: 20px; }
+  .menu { width: min(290px, calc(100vw - 16px)); }
+  .session-head .menu-wrap > button[aria-label="More actions"] { font-size: 20px; }
+  .menu button { padding: 12px 14px; }
+  :is(.card, .answer-dock) .choices button { min-height: 48px; align-items: center; }
+  .sess:has(> .close-sess), .sess:is(:hover, :focus-within, .sel):has(> .close-sess) { padding-right: 50px; }
+  .sess .close-sess { right: 0; }
+  /* The 44px minimum alone would stretch this circle into an oval, so it grows a little and its tap area spills past it. */
+  button.canvas-x { width: 32px; height: 32px; min-height: 0; }
+  .canvas-x::before { content: ""; position: absolute; inset: -6px; }
+  /* The group is one bubble line tall and clips, so a 44px button would push its icon low. */
+  .turn-actions .turn-btn { min-height: 0; }
+  button.link { padding: 12px 0; }
+}

@@ -1,0 +1,41 @@
+/* The Shell panel under the conversation, and the 1Password card that sits over everything. */
+/* The Shell panel: a login shell on the Mac, under the conversation. Its top edge drags to resize.
+   On a phone it covers the screen, with a row of keys the phone keyboard lacks. */
+.app.with-shell { grid-template-rows: minmax(0, 1fr) auto; }
+.app.with-shell > .rail-cell { grid-row: 1 / -1; }
+.shell-pane { grid-column: 2; position: relative; display: flex; flex-direction: column; height: 40vh; min-height: 120px; max-height: calc(100dvh - 120px); background: var(--bg0); border-top: 1px solid var(--line); container-type: inline-size; }
+.shell-grip { position: absolute; inset: -4px 0 auto; height: 8px; cursor: ns-resize; z-index: 1; }
+.shell-grip:focus-visible { outline-offset: -2px; }
+.shell-head { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--panel0); border-bottom: 1px solid var(--line); min-width: 0; }
+.shell-head select { min-width: 0; max-width: 60%; flex: 0 1 auto; }
+.shell-status { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.shell-status.error, .shell-status.ended { color: var(--amber); }
+.shell-close { font-size: 18px; line-height: 1; padding: 2px 8px; }
+.shell-problem { padding: 6px 10px; background: var(--err-bg); color: var(--text); font-size: 13px; }
+.shell-term { flex: 1; min-height: 0; padding: 4px 0 0 6px; overflow: hidden; }
+.shell-term .xterm { height: 100%; }
+.shell-term .xterm-viewport { background: transparent !important; }
+.shell-keys { display: flex; gap: 3px; padding: 4px; padding-bottom: max(4px, env(safe-area-inset-bottom)); background: var(--panel0); border-top: 1px solid var(--line); overflow-x: auto; }
+.shell-keys button { flex: 1 0 44px; min-width: 44px; padding: 6px 4px; font-family: var(--font-mono); text-align: center; }
+.shell-keys button.on { background: var(--accent-bg); border-color: var(--accent-line); color: var(--blue); }
+.shell-pane.phone { position: fixed; inset: 0; z-index: 40; height: auto; max-height: none; border-top: 0; }
+.board.docs .from { font-size: 12px; margin-left: 6px; }
+.scheduled-prompt, .scheduled-runs { max-width: var(--thread-w); min-width: 0; }
+.msg-row > .scheduled-prompt { flex: 1; }
+.scheduled-prompt > summary, .scheduled-runs > summary { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.scheduled-prompt .md { border-left: 2px solid var(--line); padding-left: 10px; margin-top: 4px; font-size: 13px; }
+.scheduled-runs { border: 1px dashed var(--line); border-radius: var(--r2); padding: 6px 10px; }
+.scheduled-runs > .runs { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+
+
+/* A 1Password value a command on the Mac waits on: above everything, on every page and on a phone. */
+.secret-cards { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: min(440px, calc(100vw - 24px)); z-index: 50; display: flex; flex-direction: column; gap: 8px; max-height: calc(100dvh - 24px); overflow-y: auto; }
+.secret-card { background: var(--panel2); border: 1px solid var(--amber); border-radius: var(--r3); padding: 12px 14px; box-shadow: 0 8px 24px var(--shadow); display: flex; flex-direction: column; gap: 6px; }
+.secret-card h2 { margin: 0; font-size: 14px; font-family: var(--font-head); }
+.secret-card p { margin: 0; overflow-wrap: anywhere; }
+.secret-card .secret-full { font-family: var(--font-mono); font-size: 11px; }
+.secret-card label { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.secret-card input { width: 100%; box-sizing: border-box; font-size: 16px; }
+.secret-error { color: var(--red); font-size: 12px; }
+.secret-actions { display: flex; align-items: center; gap: 8px; }
+.secret-actions .muted { margin-right: auto; font-size: 12px; font-variant-numeric: tabular-nums; }

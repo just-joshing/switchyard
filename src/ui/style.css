@@ -1,0 +1,11 @@
+/* The app's styles. Each file holds one area of the window, and they load in this order, so when
+   two rules tie the one in the later file wins. The theme comes first (see theme.css). */
+@import url("/ui/theme.css");
+@import url("/ui/styles/layout.css");
+@import url("/ui/styles/sidebar.css");
+@import url("/ui/styles/thread.css");
+@import url("/ui/styles/composer.css");
+@import url("/ui/styles/home.css");
+@import url("/ui/styles/panels.css");
+@import url("/ui/styles/touch.css");
+@import url("/ui/styles/shell.css");

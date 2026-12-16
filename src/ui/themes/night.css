@@ -1,0 +1,18 @@
+/* The default. It sits on :root as well, so every other theme starts from these values and only sets
+   what it changes. */
+:root, [data-theme="night"] {
+  --theme-name: "Night yard";
+  /* Each theme gives two tones: --bg0 for the conversation and --panel0 for the side lists. */
+  --bg0: #0d1117; --panel0: #131921; --panel2: #161b22; --line: #262c36; --text: #e6edf3; --muted: #8b949e;
+  --green: #3fb950; --amber: #d29922; --red: #f85149; --dim: #656c76; --field: #656c76; --blue: #58a6ff; --purple: #a371f7;
+  /* Tints: a selected row, your own messages and menus' current item, peer messages, warnings. */
+  --sel: #1f2630; --accent-bg: #1c2d43; --accent-line: #23406a; --peer-bg: #111b27; --quote: #c3cfdd;
+  --warn-bg: #3d2e00; --err-bg: #3d1418; --idle: #357e47;
+  --primary: #238636; --primary-line: #2ea043; --stop: #b62324; --on-solid: #fff; --shadow: #0008; --scrim: #0009;
+  --font: "Nerd Font Icons", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; --font-head: var(--font);
+  --font-mono: "Nerd Font Icons Mono", "SF Mono", Menlo, monospace;
+  /* Corner radii for controls, menus and cards. */
+  --r1: 6px; --r2: 8px; --r3: 10px;
+  font: 13px/1.45 var(--font);
+  color-scheme: dark;
+}

@@ -1,0 +1,10 @@
+/* Light greys and white, the light half of Match macOS. */
+[data-theme="daylight"] {
+  --theme-name: "Daylight";
+  --bg0: #f6f8fa; --panel0: #ffffff; --panel2: #ffffff; --line: #d1d9e0; --text: #1f2328; --muted: #59636e;
+  --green: #1a7f37; --amber: #9a6700; --red: #d1242f; --dim: #8c959f; --field: #8c959f; --blue: #0969da; --purple: #8250df;
+  --sel: #e6ebf1; --accent-bg: #ddf4ff; --accent-line: #80ccff; --peer-bg: #f0f6ff; --quote: #3d4752;
+  --warn-bg: #fff8c5; --err-bg: #ffebe9; --idle: #33974e;
+  --primary: #1f883d; --primary-line: #1a7f37; --stop: #cf222e; --shadow: #1f232833; --scrim: #1f232866;
+  color-scheme: light;
+}

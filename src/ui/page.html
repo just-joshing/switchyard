@@ -1,0 +1,431 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="darkreader-lock" />
+<title>Page</title>
+<script src="/ui/theme.js"></script>
+<link rel="stylesheet" href="/ui/style.css" />
+<style>
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); overflow-y: auto; height: auto; }
+  /* Switchyard's × sits over the top right corner of the pane. */
+  h1 { font-size: 16px; margin: 0 40px 14px 0; font-family: var(--font-head); }
+  .block { margin: 0 0 18px; min-width: 0; }
+  .block > h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 6px; font-family: var(--font-head); }
+  .empty { color: var(--muted); }
+  .failed { color: var(--red); margin: 0 0 12px; }
+  .msg { max-width: none; }
+  .msg table { border-collapse: collapse; }
+  .msg :is(th, td) { border: 1px solid var(--line); padding: 4px 8px; }
+  :is(table.data, .bcard) :not(pre) > code { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 4px; padding: 1px 4px; }
+
+  .filterbar { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .filterbar input { flex: 0 1 220px; min-width: 0; }
+  .filterbar span { color: var(--muted); font-size: 12px; }
+  .tablewrap { overflow: auto; border: 1px solid var(--line); border-radius: var(--r2); }
+  /* A long table scrolls in its own box, so its header stays in view. */
+  .tablewrap.tall { max-height: 70vh; }
+  table.data { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.data th { position: sticky; top: 0; background: var(--panel2); text-align: left; padding: 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  table.data th button { all: unset; box-sizing: border-box; display: flex; gap: 4px; width: 100%; padding: 6px 10px; cursor: pointer; font-weight: 600; }
+  table.data th button:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+  table.data th button .arrow { color: var(--muted); min-width: 1ch; }
+  table.data td { padding: 5px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: pre-line; }
+  table.data tr:last-child td { border-bottom: 0; }
+  table.data th.num button { justify-content: flex-end; }
+  table.data td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.data tbody tr:hover td { background: var(--sel); }
+
+  .lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .lane { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r2); padding: 8px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .lane h3 { font-size: 12px; margin: 0 0 2px; color: var(--muted); display: flex; justify-content: space-between; }
+  .bcard { position: relative; background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: var(--r1); padding: 6px 8px; }
+  .bcard.good { border-left-color: var(--green); } .bcard.warn { border-left-color: var(--amber); }
+  .bcard.bad { border-left-color: var(--red); } .bcard.info { border-left-color: var(--blue); }
+  .bcard b { font-weight: 600; font-size: 13px; }
+  .bcard a { text-decoration: none; } .bcard a:hover, .bcard a:focus-visible { text-decoration: underline; }
+  /* A linked title stretches over the whole card, so wrapped lines leave no dead gaps; links in the note stay on top. */
+  .bcard b a::after { content: ""; position: absolute; inset: 0; border-radius: var(--r1); }
+  .bcard b a:focus-visible { outline: none; } .bcard b a:focus-visible::after { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .bcard p a { position: relative; z-index: 1; }
+  .bcard:has(b a):hover { background: var(--sel); }
+  .bcard .tag { float: right; margin-left: 6px; font: 11px var(--font-mono); color: var(--muted); }
+  .bcard p { margin: 2px 0 0; color: var(--muted); font-size: 12px; white-space: pre-line; }
+  .bcard .tone { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  form.fields { display: grid; gap: 12px; max-width: 560px; }
+  .field { display: grid; gap: 4px; }
+  .field > span, fieldset legend { font-weight: 600; font-size: 13px; }
+  .field small, fieldset small { color: var(--muted); font-size: 12px; }
+  fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
+  fieldset label, .check { display: flex; align-items: center; gap: 6px; }
+  .range { display: flex; align-items: center; gap: 8px; } .range input { flex: 1; } .range output { min-width: 3ch; font-variant-numeric: tabular-nums; }
+  .formbar { display: flex; align-items: center; gap: 10px; }
+  .formbar span { color: var(--muted); font-size: 12px; }
+
+  .pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+  .pics img { display: block; width: 100%; height: auto; max-height: 60vh; object-fit: contain; border-radius: var(--r1); background: var(--panel); }
+  .pics a { cursor: zoom-in; }
+  .pics video { grid-column: 1 / -1; display: block; width: 100%; max-height: 70vh; border-radius: var(--r1); background: #000; }
+  .viewer { position: fixed; inset: 0; z-index: 10; background: rgba(8, 9, 11, 0.94); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .viewer[hidden] { display: none; }
+  /* Switchyard hides its pane's × while the viewer is open, and the viewer's own × takes that corner. */
+  .viewer header { display: flex; align-items: center; gap: 10px; padding: 8px 48px 8px 12px; }
+  .viewer header .what { flex: 1 1 12em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .viewer .stage { overflow: auto; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; cursor: zoom-in; }
+  .viewer .stage img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .viewer.actual .stage { grid-template: auto / auto; place-items: start center; cursor: zoom-out; }
+  .viewer.actual .stage img { max-width: none; max-height: none; }
+
+  iframe.html { display: block; width: 100%; border: 0; height: 120px; background: transparent; }
+  .live { border: 1px solid var(--line); border-radius: var(--r2); overflow: hidden; }
+  .live header { display: flex; gap: 8px; align-items: center; padding: 4px 8px; background: var(--panel2); border-bottom: 1px solid var(--line); font-size: 12px; }
+  .live header code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .live iframe { display: block; width: 100%; border: 0; background: #fff; }
+
+  .sendbar { position: sticky; bottom: -16px; margin: 12px -16px -16px; padding: 10px 16px; background: var(--bg); border-top: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+  .sendbar[hidden] { display: none; }
+  .sendbar div { flex: 1; min-width: 0; }
+  .sendbar small { color: var(--muted); display: block; font-size: 12px; }
+  .sendbar q { display: block; white-space: pre-line; max-height: 6em; overflow: auto; quotes: none; }
+</style>
+</head>
+<body>
+<p class="failed" role="alert" id="failed" hidden></p>
+<main id="root"><p class="empty">Loading…</p></main>
+<div class="sendbar" id="sendbar" role="region" aria-label="Message from the page" hidden></div>
+<script type="module">
+import { liveEvents } from "/ui/live.ts";
+import { marked } from "/vendor/marked.mjs";
+import DOMPurify from "/vendor/purify.mjs";
+
+const params = new URLSearchParams(location.search);
+const id = params.get("id");
+const session = params.get("session") ?? "";
+const api = (rest = "", query = "") => `/api/pages/${encodeURIComponent(id)}${rest}?session=${encodeURIComponent(session)}${query}`;
+const root = document.getElementById("root");
+const failed = document.getElementById("failed");
+const sendbar = document.getElementById("sendbar");
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    k === "class" ? (e.className = v) : k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  return e;
+};
+const SANITIZE = { FORBID_TAGS: ["form", "button", "textarea", "select", "style", "dialog"], FORBID_ATTR: ["style", "form", "formaction"] };
+const post = (path, body) => fetch(api(path), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  .then(async (r) => (r.ok ? undefined : (await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`), () => "Switchyard isn't answering");
+function fail(text) { failed.textContent = text; failed.hidden = !text; }
+
+// A click on a page image enlarges it in the panel, fitted or at full size. A plain link would open
+// a new tab, which in Switchyard's app window is a whole new Switchyard window. The arrow keys step
+// through every image on the page.
+const imageUrl = (block, n) => api("/image", `&block=${encodeURIComponent(block)}&n=${n}&rev=${page?.rev ?? 0}`);
+const isVideo = (path) => /\.(webm|mp4)$/i.test(path ?? "");
+const allImages = () => (page?.blocks ?? []).filter((b) => b.kind === "images")
+  .flatMap((b) => (b.paths ?? []).flatMap((p, n) => (isVideo(p) ? [] : [{ block: b.id, n, title: b.title ?? "Image" }])));
+let shown;
+const viewer = el("div", { class: "viewer", hidden: "", role: "dialog", "aria-modal": "true", "aria-label": "Enlarged image" });
+const viewerWhat = el("div", { class: "what" });
+const viewerImg = el("img", { alt: "" });
+const prevButton = el("button", { title: "Previous image (←)", "aria-label": "Previous image", onclick: () => step(-1) }, "‹");
+const nextButton = el("button", { title: "Next image (→)", "aria-label": "Next image", onclick: () => step(1) }, "›");
+const closeButton = el("button", { class: "canvas-x", title: "Close image (Esc)", "aria-label": "Close image", onclick: () => closeViewer() });
+closeButton.innerHTML = `<svg aria-hidden="true" viewBox="0 0 10 10" width="10" height="10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+const coverCanvas = (covered) => { if (parent !== window) parent.postMessage({ type: "switchyard:canvas-cover", covered }, location.origin); };
+coverCanvas(false);
+viewer.append(
+  el("header", {}, prevButton, nextButton, viewerWhat, closeButton),
+  el("div", { class: "stage", onclick: () => viewer.classList.toggle("actual") }, viewerImg),
+);
+document.body.append(viewer);
+function show(block, n) {
+  const list = allImages();
+  const i = list.findIndex((x) => x.block === block && x.n === n);
+  if (i < 0) return;
+  shown = list[i];
+  viewerImg.src = imageUrl(block, n);
+  viewerImg.alt = shown.title;
+  viewerWhat.textContent = `${shown.title} · ${i + 1} of ${list.length}`;
+  prevButton.disabled = nextButton.disabled = list.length < 2;
+  if (viewer.hidden) { viewer.hidden = false; coverCanvas(true); closeButton.focus(); }
+}
+function step(by) {
+  const list = allImages();
+  const i = list.findIndex((x) => x.block === shown?.block && x.n === shown?.n);
+  const next = list[(i + by + list.length) % list.length];
+  if (next) show(next.block, next.n);
+}
+function closeViewer() {
+  viewer.hidden = true;
+  coverCanvas(false);
+  viewer.classList.remove("actual");
+  const opener = shown && root.querySelector(`[data-image="${CSS.escape(`${shown.block}/${shown.n}`)}"]`);
+  shown = undefined;
+  opener?.focus();
+}
+
+window.addEventListener("keydown", (e) => {
+  // ⌘R reloads Switchyard, as it would with focus outside the canvas.
+  if (e.metaKey && !e.altKey && !e.ctrlKey && e.key.toLowerCase() === "r" && parent !== window) {
+    e.preventDefault();
+    parent.postMessage({ type: "switchyard:reload" }, location.origin);
+    return;
+  }
+  if (viewer.hidden) return;
+  if (e.key === "Escape") closeViewer();
+  else if (e.key === "ArrowRight") step(1);
+  else if (e.key === "ArrowLeft") step(-1);
+  else if (e.key === "Tab") {
+    const stops = [...viewer.querySelectorAll("button")].filter((b) => !b.disabled);
+    const i = stops.indexOf(document.activeElement);
+    const by = e.shiftKey ? -1 : 1;
+    stops[i < 0 ? (by > 0 ? 0 : stops.length - 1) : (i + by + stops.length) % stops.length]?.focus();
+  } else return;
+  e.preventDefault();
+});
+
+// Table cells and card notes take inline markdown, which is how agents write short text anyway.
+function inline(text) {
+  const s = el("span");
+  s.innerHTML = DOMPurify.sanitize(marked.parseInline(String(text ?? ""), { async: false }), SANITIZE);
+  for (const a of s.querySelectorAll("a[href]")) a.target = "_blank";
+  return s;
+}
+
+function markdown(b) {
+  const d = el("div", { class: "msg" });
+  d.innerHTML = DOMPurify.sanitize(marked.parse(b.text ?? "", { async: false }), SANITIZE);
+  for (const a of d.querySelectorAll("a[href]")) a.target = "_blank";
+  return d;
+}
+
+const asNumber = (s) => { const t = String(s).replace(/[,$%\s]/g, ""); return t !== "" && Number.isFinite(Number(t)) ? Number(t) : undefined; };
+function table(b) {
+  const cols = b.columns?.length ? b.columns : (b.rows?.[0] ?? []).map((_, i) => `Column ${i + 1}`);
+  const rows = b.rows ?? [];
+  // A column sorts as numbers when every filled cell in it is one.
+  const numeric = cols.map((_, c) => rows.some((r) => r[c]) && rows.every((r) => !r[c] || asNumber(r[c]) !== undefined));
+  let sort = { col: -1, dir: 1 };
+  let filter = "";
+  const tbody = el("tbody");
+  const count = el("span", { "aria-live": "polite" });
+  const heads = cols.map((name, c) => {
+    const arrow = el("span", { class: "arrow", "aria-hidden": "true" });
+    const th = el("th", { scope: "col", class: numeric[c] ? "num" : null }, el("button", { type: "button", onclick: () => { sort = { col: c, dir: sort.col === c ? -sort.dir : 1 }; paint(); } }, name, arrow));
+    return { th, arrow };
+  });
+  function paint() {
+    const q = filter.trim().toLowerCase();
+    let shown = rows.filter((r) => !q || r.some((cell) => String(cell).toLowerCase().includes(q)));
+    if (sort.col >= 0) {
+      const c = sort.col;
+      shown = [...shown].sort((x, y) => sort.dir * (numeric[c] ? (asNumber(x[c]) ?? -Infinity) - (asNumber(y[c]) ?? -Infinity) : String(x[c] ?? "").localeCompare(String(y[c] ?? ""), undefined, { numeric: true })));
+    }
+    heads.forEach(({ th, arrow }, c) => {
+      th.setAttribute("aria-sort", sort.col === c ? (sort.dir > 0 ? "ascending" : "descending") : "none");
+      arrow.textContent = sort.col === c ? (sort.dir > 0 ? "▲" : "▼") : "";
+    });
+    tbody.replaceChildren(...(shown.length
+      ? shown.map((r) => el("tr", {}, cols.map((_, c) => el("td", { class: numeric[c] ? "num" : null }, inline(r[c])))))
+      : [el("tr", {}, el("td", { colspan: String(cols.length || 1), class: "empty" }, rows.length ? "No rows match." : "No rows."))]));
+    count.textContent = q ? `${shown.length} of ${rows.length} rows` : `${rows.length} row${rows.length === 1 ? "" : "s"}`;
+  }
+  paint();
+  const tools = rows.length >= 8
+    ? el("div", { class: "filterbar" }, el("input", { type: "search", placeholder: "Filter rows", "aria-label": `Filter ${b.title ?? "table"} rows`, oninput: (e) => { filter = e.target.value; paint(); } }), count)
+    : null;
+  return el("div", {}, tools, el("div", { class: rows.length > 25 ? "tablewrap tall" : "tablewrap", tabindex: "0", role: "region", "aria-label": b.title ?? "Table" }, el("table", { class: "data" }, el("thead", {}, el("tr", {}, heads.map((h) => h.th))), tbody)));
+}
+
+const TONE_WORDS = { good: "good", warn: "needs attention", bad: "problem", info: "note" };
+function board(b) {
+  return el("div", { class: "lanes" }, (b.lanes ?? []).map((l) => el("section", { class: "lane", "aria-label": l.label },
+    el("h3", {}, el("span", {}, l.label), el("span", {}, String(l.cards.length))),
+    l.cards.length ? l.cards.map((c) => el("div", { class: `bcard ${c.tone ?? ""}` },
+      c.tag ? el("span", { class: "tag" }, c.tag) : null,
+      el("b", {}, inline(c.title)),
+      c.tone ? el("span", { class: "tone" }, ` (${TONE_WORDS[c.tone]})`) : null,
+      c.note ? el("p", {}, inline(c.note)) : null)) : el("p", { class: "empty" }, "Nothing here."))));
+}
+
+let fieldCount = 0;
+function form(b, sent) {
+  const f = el("form", { class: "fields" });
+  for (const field of b.fields ?? []) {
+    const fid = `f${++fieldCount}`;
+    const help = field.help ? el("small", { id: `${fid}-help` }, field.help) : null;
+    const described = help ? `${fid}-help` : null;
+    const prior = sent?.[field.name] ?? field.value;
+    if (field.type === "radio") {
+      f.append(el("fieldset", { "aria-describedby": described }, el("legend", {}, field.label),
+        (field.options ?? []).map((o) => el("label", {}, el("input", { type: "radio", name: field.name, value: o, checked: prior === o }), o)), help));
+    } else if (field.type === "checkbox") {
+      f.append(el("div", { class: "field" }, el("label", { class: "check" }, el("input", { type: "checkbox", name: field.name, "aria-describedby": described, checked: prior === true || prior === "yes" }), field.label), help));
+    } else {
+      let input;
+      if (field.type === "textarea") input = el("textarea", { id: fid, name: field.name, rows: "4", "aria-describedby": described });
+      else if (field.type === "select") input = el("select", { id: fid, name: field.name, "aria-describedby": described }, el("option", { value: "" }, "Choose…"), (field.options ?? []).map((o) => el("option", { value: o }, o)));
+      else input = el("input", { id: fid, name: field.name, type: field.type === "range" || field.type === "number" ? field.type : "text", min: field.min, max: field.max, step: field.step, "aria-describedby": described });
+      if (prior != null) input.value = String(prior);
+      let control = input;
+      if (field.type === "range") {
+        const out = el("output", { for: fid }, input.value);
+        input.addEventListener("input", () => { out.textContent = input.value; });
+        control = el("div", { class: "range" }, input, out);
+      }
+      f.append(el("div", { class: "field" }, el("label", { for: fid }, el("span", {}, field.label)), control, help));
+    }
+  }
+  const button = el("button", { class: "primary", type: "submit" }, b.submit ?? "Send");
+  const status = el("span", { "aria-live": "polite" }, sent ? "Sent. Change anything and send again." : "");
+  f.append(el("div", { class: "formbar" }, button, status));
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const values = {};
+    for (const field of b.fields ?? []) {
+      const c = f.elements.namedItem(field.name);
+      values[field.name] = field.type === "checkbox" ? c.checked : field.type === "radio" ? (f.querySelector(`input[name="${CSS.escape(field.name)}"]:checked`)?.value ?? "") : c.value;
+    }
+    button.disabled = true;
+    status.textContent = "Sending…";
+    fail("");
+    const error = await post("/submit", { block: b.id, values, shown: b });
+    button.disabled = false;
+    status.textContent = error ? "Couldn't send." : "Sent ✓";
+    if (error) fail(`Your answers weren't sent: ${error}`);
+  });
+  return f;
+}
+
+function images(b) {
+  return el("div", { class: "pics" }, (b.paths ?? []).map((p, n) => {
+    const src = imageUrl(b.id, n);
+    // A video plays in place; its controls have their own full-screen button.
+    if (isVideo(p)) return el("video", { src, controls: "", preload: "metadata", playsinline: "", "aria-label": `${b.title ?? "Video"} ${n + 1}` });
+    // ⌘-click still opens the image in a new tab.
+    return el("a", {
+      href: src, target: "_blank", title: "Enlarge", "data-image": `${b.id}/${n}`,
+      onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); show(b.id, n); },
+    }, el("img", { src, alt: `${b.title ?? "Image"} ${n + 1}` }));
+  }));
+}
+
+// Free HTML runs in an iframe with no access to Switchyard: without allow-same-origin it gets an
+// origin of its own, so it can't read Switchyard's storage or call its API. It loads only the theme
+// (theme.css), never the app's layout rules, so class names like .col or .note in the fragment stay
+// the author's. It follows theme changes. What it offers to send waits in the send bar for the user.
+const frames = new Map();
+const HELPER = `(() => {
+  const post = (m) => parent.postMessage(m, "*");
+  window.switchyard = { send: (text) => post({ type: "switchyard:page-send", text: String(text) }) };
+  addEventListener("message", (e) => { if (e.source === parent && e.data && e.data.type === "switchyard:theme") document.documentElement.dataset.theme = e.data.theme; });
+  addEventListener("DOMContentLoaded", () => new ResizeObserver(() => post({ type: "switchyard:page-height", height: document.documentElement.scrollHeight })).observe(document.body));
+})();`;
+const theme = () => document.documentElement.dataset.theme ?? "night";
+function html(b) {
+  const doc = `<!doctype html><html data-theme="${theme()}"><head><meta charset="utf-8"><meta name="darkreader-lock"><base target="_blank">`
+    + `<link rel="stylesheet" href="${location.origin}/ui/theme.css">`
+    + `<style>body { padding: 1px; background: transparent; font: 14px/1.45 var(--font); }`
+    + ` h1, h2, h3, h4, h5, h6 { font-family: var(--font-head); }`
+    + ` table { border-collapse: collapse; } th, td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; }</style>`
+    + `<script>${HELPER}<\/script></head><body>${b.html ?? ""}</body></html>`;
+  const frame = el("iframe", { class: "html", sandbox: "allow-scripts allow-popups allow-popups-to-escape-sandbox", title: b.title ?? "Page content" });
+  if (b.height) frame.style.height = `${b.height}px`;
+  frame.srcdoc = doc;
+  frames.set(frame, b);
+  return frame;
+}
+new MutationObserver(() => { for (const f of frames.keys()) f.contentWindow?.postMessage({ type: "switchyard:theme", theme: theme() }, "*"); })
+  .observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+let pending;
+function offer(frame, b, text) {
+  pending = { block: b.id, text: text.slice(0, 4000) };
+  const send = el("button", { class: "primary", type: "button" }, "Send");
+  const discard = el("button", { type: "button" }, "Discard");
+  sendbar.replaceChildren(el("div", {}, el("small", {}, `${b.title ?? "The page"} offers to send:`), el("q", {}, pending.text)), discard, send);
+  sendbar.hidden = false;
+  discard.addEventListener("click", () => { pending = undefined; sendbar.hidden = true; frame.focus(); });
+  send.addEventListener("click", async () => {
+    send.disabled = discard.disabled = true;
+    send.textContent = "Sending…";
+    fail("");
+    const error = await post("/send", pending);
+    if (!error) { pending = undefined; sendbar.hidden = true; return; }
+    send.disabled = discard.disabled = false;
+    send.textContent = "Try again";
+    fail(`The message wasn't sent: ${error}`);
+  });
+  send.focus();
+}
+window.addEventListener("message", (e) => {
+  const frame = [...frames.keys()].find((f) => f.contentWindow === e.source);
+  if (!frame || typeof e.data !== "object" || !e.data) return;
+  const b = frames.get(frame);
+  if (e.data.type === "switchyard:page-height" && !b.height) frame.style.height = `${Math.min(Math.max(Number(e.data.height) || 0, 40), 4000)}px`;
+  if (e.data.type === "switchyard:page-send" && typeof e.data.text === "string" && e.data.text.trim()) offer(frame, b, e.data.text);
+});
+
+// A live page keeps its own site's origin, which the broker made sure isn't Switchyard's.
+// Opened from another device, a page on this Mac's own loopback address comes through the
+// broker's relay instead, which serves it from an origin of its own (see the broker's frames.ts).
+const AWAY = !["127.0.0.1", "localhost"].includes(location.hostname);
+const onMac = (u) => { const h = URL.parse(u)?.hostname ?? ""; return ["127.0.0.1", "localhost", "[::1]", "0.0.0.0"].includes(h) || h.endsWith(".localhost"); };
+function url(b) {
+  const frame = el("iframe", { title: b.title ?? b.url, sandbox: "allow-scripts allow-same-origin allow-forms allow-popups", style: `height: ${b.height ?? 600}px` });
+  const open = el("a", { href: b.url, target: "_blank" }, "Open");
+  const show = (src) => { frame.src = src; open.href = src; };
+  const reload = el("button", { class: "small", type: "button", onclick: () => { frame.src = open.href; } }, "Reload");
+  const live = el("div", { class: "live" }, el("header", {}, el("code", {}, b.url), reload, open), frame);
+  if (!AWAY || !onMac(b.url)) show(b.url);
+  else fetch(api("/frame", `&url=${encodeURIComponent(b.url)}`))
+    .then(async (r) => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`); show(j.url); })
+    .catch((e) => frame.replaceWith(el("p", { style: "color: var(--muted); padding: 8px 10px" }, `This page runs on the Mac and can't show here: ${e.message}`)));
+  return live;
+}
+
+const RENDER = { markdown, table, board, form, images, html, url };
+// Blocks the agent didn't change keep their element, so a half-filled form, a sorted table or a
+// running HTML block survives set_block on another part of the page.
+let page;
+let built = new Map();
+async function load() {
+  const res = await fetch(api()).catch(() => undefined);
+  if (!res?.ok) { root.replaceChildren(el("p", { class: "empty" }, res ? "This canvas is no longer available." : "Can't reach Switchyard.")); return; }
+  page = await res.json();
+  document.title = page.title;
+  const next = new Map();
+  const blocks = page.blocks.map((b) => {
+    const key = JSON.stringify(b);
+    const was = built.get(b.id);
+    if (was?.key === key) { next.set(b.id, was); return was.node; }
+    const node = el("section", { class: "block", "aria-label": b.title ?? null }, b.title ? el("h2", {}, b.title) : null, RENDER[b.kind]?.(b, page.submitted?.[b.id]) ?? null);
+    next.set(b.id, { key, node });
+    return node;
+  });
+  for (const [f] of frames) if (![...next.values()].some((x) => x.node.contains(f))) frames.delete(f);
+  if (pending && !page.blocks.some((b) => b.id === pending.block && b.kind === "html")) { pending = undefined; sendbar.hidden = true; }
+  built = next;
+  if (root.firstElementChild?.tagName !== "H1") root.replaceChildren(el("h1", {}));
+  root.firstElementChild.textContent = page.title;
+  // An iframe reloads whenever it moves, so blocks that went are taken out first, and then only
+  // nodes that aren't already in place get moved.
+  for (const node of [...root.children].slice(1)) if (!blocks.includes(node)) node.remove();
+  let at = root.firstElementChild;
+  for (const node of blocks) {
+    if (at.nextSibling !== node) at.after(node);
+    at = node;
+  }
+  while (at.nextSibling) at.nextSibling.remove();
+}
+
+load();
+// The agent can change the page while it's open; the broker says when this canvas changes.
+liveEvents("/api/events", { message: (m) => { if (m.type === "canvas" && m.sessionId === session && m.instanceId === id) load(); }, open: load });
+</script>
+</body>
+</html>

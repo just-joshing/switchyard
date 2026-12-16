@@ -1,0 +1,11 @@
+/* Drafting blue: square corners, headings in the plotter's mono. */
+[data-theme="blueprint"] {
+  --theme-name: "Blueprint";
+  --bg0: #0b2140; --panel0: #0f2a50; --panel2: #123058; --line: #2d5487; --text: #e6f1ff; --muted: #9dbbe0;
+  --green: #6fe3b4; --amber: #ffd36e; --red: #ff8a8f; --dim: #6a8bb5; --field: #6a8bb5; --blue: #8fdcff; --purple: #a371f7;
+  --sel: #18396a; --accent-bg: #1b4479; --accent-line: #4677b4; --peer-bg: #0f2c53; --quote: #cfe2fa;
+  --warn-bg: #3a3517; --err-bg: #46222f; --idle: #429279;
+  --primary: #1d7a5d; --primary-line: #6fe3b4; --stop: #b3323d; --shadow: #0008; --scrim: #020a1899;
+  --font-head: var(--font-mono);
+  --r1: 2px; --r2: 2px; --r3: 3px;
+}

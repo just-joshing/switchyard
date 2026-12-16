@@ -1,0 +1,12 @@
+/* Warm wood and brass, like the lever frame in an old signal box. */
+[data-theme="signal-box"] {
+  --theme-name: "Signal box";
+  --bg0: #16110c; --panel0: #1f1812; --panel2: #231b13; --line: #3b2e20; --text: #f2e7d5; --muted: #b29d80;
+  --green: #86c25e; --amber: #e3a83f; --red: #e8664f; --dim: #7c6b56; --field: #7c6b56; --blue: #e0ae52; --purple: #a371f7;
+  --sel: #2e2317; --accent-bg: #3a2c16; --accent-line: #6c5226; --peer-bg: #201910; --quote: #dccdb4;
+  --warn-bg: #3b2a06; --err-bg: #3c1812; --idle: #55793b;
+  --primary: #5e7f2c; --primary-line: #86c25e; --stop: #a8321f; --shadow: #000a; --scrim: #000a;
+  --font-head: "Nerd Font Icons", "Iowan Old Style", Charter, Georgia, serif;
+  --r1: 4px; --r2: 6px; --r3: 8px;
+  --backdrop: radial-gradient(ellipse 90% 70% at 50% 0%, #e3a83f14, transparent 70%);
+}

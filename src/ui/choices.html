@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="darkreader-lock" />
+<title>Choices</title>
+<script src="/ui/theme.js"></script>
+<link rel="stylesheet" href="/ui/style.css" />
+<style>
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); overflow-y: auto; height: auto; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  .question { color: var(--muted); margin: 0 0 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .card { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .card.picked { border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+  .card.passed { opacity: 0.55; }
+  .card.picked button:disabled, .viewer .picked:disabled { opacity: 1; }
+  .decided { margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--green); border-radius: 8px; background: var(--accent-bg); }
+  .decided code { color: var(--muted); margin-right: 4px; }
+  .preview { aspect-ratio: 1; display: grid; place-items: center; background: var(--panel); border-radius: 8px; overflow: hidden; }
+  .preview img { width: 70%; height: 70%; object-fit: contain; }
+  .preview iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+  .grid.wide { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+  .preview.photos { aspect-ratio: auto; display: flex; gap: 6px; align-items: flex-start; background: none; }
+  .preview.photos a { flex: 1 1 0; min-width: 0; }
+  .preview.photos img { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; border-radius: 6px; }
+  .preview.photos a { cursor: zoom-in; }
+  .viewer { position: fixed; inset: 0; z-index: 10; background: rgba(8, 9, 11, 0.94); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .viewer[hidden] { display: none; }
+  /* Switchyard hides its pane's × while the viewer is open, and the viewer's own × takes that corner.
+     In a narrow pane the image buttons and the pick wrap onto a second row rather than slide under it. */
+  .viewer header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 48px 8px 12px; }
+  .viewer header .what { flex: 1 1 12em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .viewer header .what code { color: var(--muted); margin-right: 6px; }
+  .viewer .imgs { flex: none; flex-wrap: nowrap; }
+  .viewer .imgs[hidden] { display: none; }
+  .viewer .imgs button { min-width: 30px; }
+  .viewer .stage { overflow: auto; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; cursor: zoom-in; }
+  .viewer .stage img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .viewer.actual .stage { grid-template: auto / auto; place-items: start center; cursor: zoom-out; }
+  .viewer.actual .stage img { max-width: none; max-height: none; }
+  .sizes { display: flex; align-items: flex-end; gap: 10px; min-height: 16px; }
+  .sizes img { display: block; }
+  .head { display: flex; align-items: baseline; gap: 8px; }
+  .head b { font-size: 14px; }
+  .head code { color: var(--muted); }
+  .note { color: var(--muted); font-size: 12px; margin: 0; flex: 1; white-space: pre-line; }
+  .card button { align-self: stretch; }
+  .empty { color: var(--muted); }
+  .failed { color: var(--red); margin: 0 0 12px; }
+  .sendbar { position: sticky; bottom: -16px; margin: 12px -16px -16px; padding: 10px 16px; background: var(--bg); border-top: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+  .sendbar span { flex: 1; color: var(--muted); }
+  .answers { flex-wrap: nowrap; }
+  .answers button { flex: 1 1 0; min-width: 0; }
+  .answers button.on { border-color: var(--green); background: var(--accent-bg); }
+  .answers button:disabled.on { opacity: 1; }
+  .viewer .answers { flex: none; }
+  .viewer .answers button { flex: none; white-space: nowrap; }
+</style>
+</head>
+<body>
+<p class="failed" role="alert" id="failed" hidden></p>
+<main id="root"><p class="empty">Loading…</p></main>
+<script type="module">
+import { liveEvents } from "/ui/live.ts";
+import { unmarked } from "/ui/ask.ts";
+const params = new URLSearchParams(location.search);
+const id = params.get("id");
+const session = params.get("session") ?? "";
+const api = (rest = "", query = "") => `/api/choices/${encodeURIComponent(id)}${rest}?session=${encodeURIComponent(session)}${query}`;
+const root = document.getElementById("root");
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k === "class" ? (e.className = v) : k.startsWith("on") ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v);
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k);
+  return e;
+};
+// SVG previews load as images, so any script inside them never runs; HTML previews get a sandbox.
+const svgUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+// The board revision is in the URL because an option id can be reused for different images after
+// set_options, and the browser would otherwise show the image it already loaded for that URL.
+const imageUrl = (option, n) => api("/image", `&option=${encodeURIComponent(option)}&n=${n}&rev=${board?.rev ?? 0}`);
+
+// The enlarged view: one image at a time, fitted to the panel or at full size. The arrow keys step to
+// the same image in the next or previous option, so options can be compared at the same zoom; the
+// numbered buttons and keys 1-4 move between the images within an option.
+let board;
+let shown = new Map();
+let at;
+const viewer = el("div", { class: "viewer", hidden: "", role: "dialog", "aria-modal": "true", "aria-label": "Enlarged image" });
+const viewerWhat = el("div", { class: "what" });
+const viewerImg = el("img", { alt: "" });
+const viewerPick = el("button", { class: "primary" });
+const viewerAnswers = el("span", { class: "seg answers", role: "group" });
+const prevButton = el("button", { title: "Previous option (←)", "aria-label": "Previous option" }, "‹");
+const nextButton = el("button", { title: "Next option (→)", "aria-label": "Next option" }, "›");
+const viewerImages = el("span", { class: "seg imgs", role: "group", "aria-label": "Images in this option" });
+const closeButton = el("button", { class: "canvas-x", title: "Close image (Esc)", "aria-label": "Close image" });
+closeButton.innerHTML = `<svg aria-hidden="true" viewBox="0 0 10 10" width="10" height="10"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`;
+const coverCanvas = (covered) => { if (parent !== window) parent.postMessage({ type: "switchyard:canvas-cover", covered }, location.origin); };
+coverCanvas(false);
+viewer.append(
+  el("header", {}, prevButton, nextButton, viewerWhat, viewerImages, viewerPick, viewerAnswers, closeButton),
+  el("div", { class: "stage", onclick: () => viewer.classList.toggle("actual") }, viewerImg),
+);
+document.body.append(viewer);
+const withImages = () => board.options.filter((o) => o.images?.length);
+// `want` is the image number you last chose, so stepping through an option with fewer images and
+// on to one with more comes back to it.
+function show(optionId, want) {
+  const o = board.options.find((x) => x.id === optionId);
+  if (!o?.images?.length) return;
+  const n = Math.min(want, o.images.length - 1);
+  at = { optionId, n, want };
+  const list = withImages();
+  viewerImg.src = imageUrl(optionId, n);
+  viewerImg.alt = o.label;
+  viewerWhat.replaceChildren(el("code", {}, o.id), shown.get(o.id) ?? o.label, ` · option ${list.indexOf(o) + 1} of ${list.length}`);
+  const hadFocus = viewerImages.contains(document.activeElement);
+  viewerImages.replaceChildren(...o.images.map((_, k) => el("button", {
+    class: k === n ? "on" : "", "aria-pressed": String(k === n), title: `Image ${k + 1} of ${o.images.length} (${k + 1})`,
+    "aria-label": `Image ${k + 1} of ${o.images.length}`, onclick: () => show(o.id, k),
+  }, String(k + 1))));
+  viewerImages.hidden = o.images.length < 2;
+  if (hadFocus) viewerImages.children[n]?.focus();
+  viewerPick.hidden = !!board.answers;
+  viewerAnswers.hidden = !board.answers;
+  if (board.answers) {
+    viewerAnswers.setAttribute("aria-label", `Answer for ${o.id}`);
+    viewerAnswers.replaceChildren(...answerButtons(o.id));
+  } else if (board.multiple) {
+    paintButton(viewerPick, o.id);
+    viewerPick.onclick = () => { toggle(o.id); paintButton(viewerPick, o.id); };
+  } else {
+    const picked = board.picked === o.id;
+    viewerPick.className = picked ? "picked" : board.picked ? "" : "primary";
+    viewerPick.disabled = !!board.picked;
+    viewerPick.textContent = picked ? "Picked ✓" : `Pick ${o.id}`;
+    viewerPick.onclick = () => pick(o.id, viewerPick);
+  }
+  prevButton.disabled = nextButton.disabled = list.length < 2;
+  if (viewer.hidden) { viewer.hidden = false; coverCanvas(true); closeButton.focus(); }
+}
+function step(by) {
+  const list = withImages();
+  const i = list.findIndex((o) => o.id === at.optionId);
+  show(list[(i + by + list.length) % list.length].id, at.want);
+}
+function closeViewer() {
+  viewer.hidden = true;
+  coverCanvas(false);
+  viewer.classList.remove("actual");
+  const opener = at && root.querySelector(`[data-image="${CSS.escape(`${at.optionId}/${at.n}`)}"]`);
+  at = undefined;
+  opener?.focus();
+}
+// The viewer covers the options, so Tab keeps to its own buttons while it's open.
+function cycleFocus(by) {
+  const stops = [...viewer.querySelectorAll("button")].filter((b) => !b.disabled);
+  const i = stops.indexOf(document.activeElement);
+  stops[i < 0 ? (by > 0 ? 0 : stops.length - 1) : (i + by + stops.length) % stops.length]?.focus();
+}
+prevButton.addEventListener("click", () => step(-1));
+nextButton.addEventListener("click", () => step(1));
+closeButton.addEventListener("click", closeViewer);
+window.addEventListener("keydown", (e) => {
+  // ⌘R reloads Switchyard, as it would with focus outside the canvas.
+  if (e.metaKey && !e.altKey && !e.ctrlKey && e.key.toLowerCase() === "r" && parent !== window) {
+    e.preventDefault();
+    parent.postMessage({ type: "switchyard:reload" }, location.origin);
+    return;
+  }
+  if (viewer.hidden) return;
+  if (e.key === "Escape") closeViewer();
+  else if (e.key === "ArrowRight") step(1);
+  else if (e.key === "ArrowLeft") step(-1);
+  else if (e.key === "Tab") cycleFocus(e.shiftKey ? -1 : 1);
+  else if (/^[1-9]$/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey && Number(e.key) <= viewerImages.children.length) show(at.optionId, Number(e.key) - 1);
+  else return;
+  e.preventDefault();
+});
+
+const failed = document.getElementById("failed");
+// On a multiple board each card's button only selects it; the send bar sends every selected option
+// in one message. Options already sent stay marked and can't be sent twice.
+let selected = new Set();
+let selectedRev;
+const cardButtons = new Map();
+const sendButton = el("button", { class: "primary" });
+const sendCount = el("span");
+const sendbar = el("div", { class: "sendbar" }, sendCount, sendButton);
+sendButton.addEventListener("click", () => board.answers ? sendAnswers() : pick([...selected], sendButton));
+// On an answers board each card has one button per answer; a second click on the chosen answer
+// clears it. The send bar sends every answer chosen and not yet sent, in one message.
+let chosen = new Map();
+const answerGroups = new Map();
+function answerButtons(optionId) {
+  return board.answers.map((a) => {
+    const b = el("button", { "data-answer": a, onclick: () => choose(optionId, a) }, a);
+    paintAnswer(b, optionId);
+    return b;
+  });
+}
+function paintAnswer(button, optionId) {
+  const sentAnswer = board.answered?.[optionId];
+  const on = (sentAnswer ?? chosen.get(optionId)) === button.dataset.answer;
+  button.className = on ? "on" : "";
+  button.disabled = !!sentAnswer;
+  button.setAttribute("aria-pressed", String(on));
+  button.textContent = on && sentAnswer ? `${button.dataset.answer} ✓` : button.dataset.answer;
+}
+function paintAnswers() {
+  for (const [optionId, { card, group }] of answerGroups) {
+    for (const b of group.children) paintAnswer(b, optionId);
+    card.classList.toggle("picked", chosen.has(optionId) || !!board.answered?.[optionId]);
+  }
+  for (const b of viewerAnswers.children) if (at) paintAnswer(b, at.optionId);
+  const ids = board.options.map((o) => o.id).filter((x) => chosen.has(x));
+  const done = Object.keys(board.answered ?? {}).length;
+  sendButton.disabled = !ids.length;
+  sendButton.textContent = ids.length ? `Send ${ids.length} answer${ids.length === 1 ? "" : "s"}` : "Send";
+  sendCount.textContent = `${ids.length + done} of ${board.options.length} answered${done ? `, ${done} sent` : ""}.`;
+}
+function choose(optionId, answer) {
+  if (board.answered?.[optionId]) return;
+  chosen.get(optionId) === answer ? chosen.delete(optionId) : chosen.set(optionId, answer);
+  paintAnswers();
+}
+async function sendAnswers() {
+  sendButton.disabled = true;
+  sendButton.textContent = "Sending…";
+  failed.hidden = true;
+  const res = await fetch(api("/pick"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ answers: Object.fromEntries(chosen), rev: board.rev ?? 0 }) }).catch(() => undefined);
+  if (res?.ok) { chosen = new Map(); return; }
+  const { error } = res ? await res.json().catch(() => ({})) : {};
+  sendButton.disabled = false;
+  sendButton.textContent = "Couldn't send. Try again";
+  failed.textContent = `Your answers weren't sent${error ? `: ${error}` : "."}`;
+  failed.hidden = false;
+}
+const sent = (optionId) => !!board.picks?.includes(optionId);
+function paintButton(button, optionId) {
+  const isSent = sent(optionId);
+  const on = selected.has(optionId);
+  button.className = on ? "primary" : "";
+  button.disabled = isSent;
+  button.textContent = isSent ? "Sent ✓" : on ? `Selected ${optionId} ✓` : `Select ${optionId}`;
+  button.setAttribute("aria-pressed", String(on));
+}
+function paintSelection() {
+  for (const [optionId, { card, button }] of cardButtons) {
+    paintButton(button, optionId);
+    card.classList.toggle("picked", selected.has(optionId) || sent(optionId));
+  }
+  const ids = board.options.map((o) => o.id).filter((x) => selected.has(x));
+  sendButton.disabled = !ids.length;
+  sendButton.textContent = ids.length ? `Send ${ids.join(", ")}` : "Send";
+  sendCount.textContent = ids.length ? `${ids.length} selected` : board.picks?.length ? `${board.picks.length} sent. Select more to send them too.` : "Select the options you want, then send them together.";
+}
+function toggle(optionId) {
+  if (sent(optionId)) return;
+  selected.has(optionId) ? selected.delete(optionId) : selected.add(optionId);
+  paintSelection();
+}
+async function pick(optionIds, button) {
+  button.disabled = true;
+  button.textContent = "Sending…";
+  failed.hidden = true;
+  const body = Array.isArray(optionIds) ? { optionIds, rev: board.rev ?? 0 } : { optionId: optionIds, rev: board.rev ?? 0 };
+  const res = await fetch(api("/pick"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
+  if (res?.ok) { if (Array.isArray(optionIds)) selected = new Set(); return; }
+  const { error } = res ? await res.json().catch(() => ({})) : {};
+  button.disabled = false;
+  button.textContent = "Couldn't send. Try again";
+  failed.textContent = `Your pick wasn't sent${error ? `: ${error}` : "."}`;
+  failed.hidden = false;
+}
+
+async function load() {
+  const res = await fetch(api());
+  if (!res.ok) { root.replaceChildren(el("p", { class: "empty" }, "This canvas is no longer available.")); return; }
+  const b = await res.json();
+  board = b;
+  // The card shows the id, so a label the agent started with "A:" drops it rather than saying it twice.
+  const labels = unmarked(b.options.map((o) => o.label), b.options.map((o) => o.id));
+  shown = new Map(b.options.map((o, i) => [o.id, labels[i]]));
+  document.title = b.title;
+  // New options start with nothing selected; the same board keeps what was selected.
+  if (selectedRev !== b.rev) { selected = new Set(); chosen = new Map(); selectedRev = b.rev; }
+  for (const x of selected) if (!b.options.some((o) => o.id === x) || b.picks?.includes(x)) selected.delete(x);
+  for (const x of chosen.keys()) if (!b.options.some((o) => o.id === x) || b.answered?.[x]) chosen.delete(x);
+  cardButtons.clear();
+  answerGroups.clear();
+  // Once a one-pick board is answered, here or on the question card, the other options can't be
+  // picked as well; a new round comes as new options.
+  const decided = !b.multiple && !b.answers ? b.options.find((o) => o.id === b.picked) : undefined;
+  // replaceChildren would print a null as the text "null", so missing parts are dropped first.
+  root.replaceChildren(...[
+    el("h1", {}, b.title),
+    b.question ? el("p", { class: "question" }, b.question) : null,
+    decided ? el("p", { class: "decided", role: "status" }, "Answered: ", el("code", {}, decided.id), shown.get(decided.id)) : null,
+    el("div", { class: b.options.some((o) => o.images?.length) ? "grid wide" : "grid" }, b.options.map((o) => {
+      const picked = b.picked === o.id;
+      // A click enlarges an image in the panel; ⌘-click still opens it in a new tab.
+      const preview = o.images?.length
+        ? el("div", { class: "preview photos" }, o.images.map((_, n) => el("a", {
+          href: imageUrl(o.id, n), target: "_blank", title: "Enlarge", "data-image": `${o.id}/${n}`,
+          onclick: (e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); show(o.id, n); },
+        }, el("img", { src: imageUrl(o.id, n), alt: o.label }))))
+        : o.svg
+        ? el("div", { class: "preview" }, el("img", { src: svgUrl(o.svg), alt: o.label }))
+        : o.html ? el("div", { class: "preview" }, Object.assign(el("iframe", { sandbox: "", title: o.label }), { srcdoc: o.html })) : null;
+      const sizes = o.svg && b.previewSizes?.length
+        ? el("div", { class: "sizes", title: "Actual sizes" }, b.previewSizes.map((s) => el("img", { src: svgUrl(o.svg), width: s, height: s, alt: "" })))
+        : null;
+      const button = b.answers
+        ? el("div", { class: "seg answers", role: "group", "aria-label": `Answer for ${o.id}` }, answerButtons(o.id))
+        : el("button", { class: picked || decided ? "" : "primary", ...(decided ? { disabled: "" } : {}) }, picked ? "Picked ✓" : `Pick ${o.id}`);
+      if (!b.answers) button.addEventListener("click", () => b.multiple ? toggle(o.id) : pick(o.id, button));
+      const card = el("section", { class: `card${picked ? " picked" : decided ? " passed" : ""}`, "aria-label": o.label },
+        preview, sizes,
+        el("div", { class: "head" }, el("code", {}, o.id), el("b", {}, shown.get(o.id))),
+        o.note ? el("p", { class: "note" }, o.note) : null,
+        button);
+      if (b.answers) answerGroups.set(o.id, { card, group: button });
+      else cardButtons.set(o.id, { card, button });
+      return card;
+    })),
+    b.multiple || b.answers ? sendbar : null,
+  ].filter(Boolean));
+  if (b.answers) paintAnswers();
+  else if (b.multiple) paintSelection();
+  // A revised board keeps the enlarged view on the same option when it still exists.
+  if (at) b.options.some((o) => o.id === at.optionId && o.images?.length) ? show(at.optionId, at.want) : closeViewer();
+}
+
+load();
+// The agent can revise the options while this is open; the broker says when this canvas changes.
+liveEvents("/api/events", { message: (m) => { if (m.type === "canvas" && m.sessionId === session && m.instanceId === id) load(); }, open: load });
+</script>
+</body>
+</html>

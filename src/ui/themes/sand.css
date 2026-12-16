@@ -1,0 +1,11 @@
+/* Warm light paper with a rust accent. */
+[data-theme="sand"] {
+  --theme-name: "Sand";
+  --bg0: #f3eee2; --panel0: #fbf8f1; --panel2: #fffdf8; --line: #d9cfba; --text: #2b2620; --muted: #6b6152;
+  --green: #3a7d2c; --amber: #9a6000; --red: #b83224; --dim: #a0957f; --field: #a0957f; --blue: #a94f1c; --purple: #8250df;
+  --sel: #e4dbc6; --accent-bg: #f5e2d0; --accent-line: #dfa57c; --peer-bg: #f5eee0; --quote: #4a4236;
+  --warn-bg: #fbefc4; --err-bg: #fbe2dd; --idle: #578745;
+  --primary: #a94f1c; --primary-line: #8c3f14; --stop: #b83224; --shadow: #2b262033; --scrim: #2b262066;
+  --font-head: "Nerd Font Icons", "Iowan Old Style", Charter, Georgia, serif;
+  color-scheme: light;
+}

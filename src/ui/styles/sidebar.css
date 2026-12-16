@@ -1,0 +1,200 @@
+/* The list beside the icon bar: efforts, their sessions, open questions, to-dos, checks and the status
+   at its foot. */
+/* the list beside the icon bar */
+.rail { background: var(--rail-bg); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 10px 8px; overflow: hidden; }
+.list-head { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 0 4px; }
+.list-head .section { flex: 1; min-width: 0; padding-block: 0; }
+.list-empty { margin: 0; padding: 6px; font-size: 13px; }
+.rail .enable-notifications { align-self: flex-start; margin-top: 4px; }
+.rail-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.rail-bottom { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; }
+.offline { color: var(--red); font-size: 11px; }
+:where(.rail h2, .tree h2, .session-head h1) { margin: 0; font-size: inherit; }
+.section { color: var(--muted); font-weight: normal; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; padding: 10px 6px 4px; }
+.effort { display: flex; align-items: center; gap: 8px; padding: 5px 6px; min-height: calc(1lh + 10px); border-radius: var(--r1); cursor: pointer; }
+.effort:hover { background: var(--panel2); }
+/* A goal filed under an area sits indented beneath it. */
+.effort.sub { padding-left: 22px; }
+/* Under an area, a goal's sessions (and the area's own, under its "other sessions" row) sit one step further in. */
+.in-goal { --base: 16px; }
+.effort.area-sessions { color: var(--muted); }
+.effort .caret { width: 12px; flex: none; text-align: center; font-size: 13px; }
+.effort .met { color: var(--green); font-size: 12px; flex: none; }
+.rail button.start-anything { margin-bottom: 2px; }
+.effort.sel { background: var(--sel); }
+/* The effort you're reading a session in; the session's own row carries the highlight. */
+.effort.current .name { font-weight: 600; }
+.effort .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Every row keeps the count's slot, even empty, so the rows line up. */
+.effort .count { margin-left: auto; font-size: 11px; color: var(--muted); min-width: 2ch; text-align: right; font-variant-numeric: tabular-nums; }
+/* New effort closes the list as a quiet text row, away from the rows' own + buttons. */
+.rail button.new-effort { display: flex; align-items: center; gap: 8px; padding: 5px 6px; min-height: calc(1lh + 10px); border: 0; border-radius: var(--r1); font: inherit; }
+.rail button.new-effort:hover { background: var(--panel2); }
+.new-effort .plus { width: 12px; flex: none; text-align: center; font-size: 15px; line-height: 1; }
+/* Pages that aren't efforts sit under the list, quieter than it. */
+.add input { width: 100%; }
+.add .check { display: flex; align-items: center; gap: 6px; padding: 4px 2px 2px; font-size: 12px; color: var(--muted); }
+.add .check input { width: auto; margin: 0; }
+.memory { border-top: 1px solid var(--line); padding: 8px 6px 4px; font-size: 12px; }
+.memory .bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-bottom: 6px; }
+.memory .bar div { height: 100%; background: var(--green); }
+.memory.warn .bar div { background: var(--amber); }
+.memory.bad .bar div { background: var(--red); }
+.memory .queued { color: var(--amber); margin-top: 4px; }
+
+/* sessions under the selected effort */
+.tree { display: flex; flex-direction: column; gap: 1px; }
+.sess { --depth: 0; position: relative; display: flex; gap: 7px; align-items: center; min-height: 26px; padding: 3px 6px 3px calc(20px + var(--base, 0px) + var(--depth) * 14px); border-radius: var(--r1); cursor: pointer; font-size: 13px; }
+.sess:hover { background: var(--panel2); }
+.sess.sel { background: var(--sel); }
+.sess .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.light { display: inline-flex; flex: none; }
+.sess .tag { flex: none; margin-right: 0; }
+.sess .title.unread { font-weight: 650; }
+/* A row's right-hand mark: what it wants from you (AskMark in app.ts), in a 12px box so the marks line up. */
+.want { flex: none; width: 12px; height: 12px; display: inline-grid; place-items: center; }
+.want .unread-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
+.want .tray { width: 12px; height: 12px; fill: none; stroke: var(--blue); stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.sess .sched { flex: none; padding: 0 5px; font-size: 11px; line-height: 16px; }
+/* track lines for child sessions and sub-agents, from the parent's light to the child's */
+.sess.child::before { content: ""; position: absolute; left: calc(var(--base, 0px) + var(--depth) * 14px + 9px); top: -9px; height: 22px; width: 7px; border-left: 2px solid var(--line); border-bottom: 2px solid var(--line); border-bottom-left-radius: 5px; }
+/* A lit track runs up past earlier siblings (--above rows, 26px each plus the 1px gap) to its parent's light. */
+/* --line is close to the selected and hover tints, so an unlit track there would vanish. */
+.sess.child:is(.sel, :hover):not(.track-running, .track-waiting)::before { border-color: color-mix(in srgb, var(--line), var(--dim)); }
+.sess:is(.track-running, .track-waiting)::before { top: calc(-9px - var(--above) * 27px); height: calc(22px + var(--above) * 27px); }
+.sess.track-running::before { border-color: var(--green); }
+.sess.track-waiting::before { border-color: var(--amber); }
+.sess.subagent { cursor: default; opacity: .85; }
+.sess .close-sess { position: absolute; top: 50%; right: 3px; translate: 0 -50%; padding: 0 6px; line-height: 18px; font-size: 15px; color: var(--muted); background: transparent; border-color: transparent; opacity: 0; }
+/* Make room for the × while it shows, so a long title ends in an ellipsis instead of running under it. */
+.sess:is(:hover, :focus-within, .sel):has(> .close-sess) { padding-right: 28px; }
+.sess:hover .close-sess, .sess:focus-within .close-sess, .sess.sel .close-sess { opacity: 1; }
+.sess .close-sess:hover { color: var(--text); border-color: var(--line); }
+@media (hover: none) { .sess .close-sess { opacity: 1; } .sess:has(> .close-sess) { padding-right: 28px; } }
+/* Each effort row has a + for a new session in it. It shows on the effort you're in, and on others
+   while the pointer is on them, and like a session's × it makes room rather than covering the mark. */
+.effort { position: relative; }
+/* The most urgent thing any session in the effort wants from you; the row's label says the counts in
+   words. An empty slot keeps the rows lined up. */
+.effort .want-slot { margin-left: auto; display: flex; justify-content: flex-end; align-items: center; min-width: 12px; }
+.effort .count + .want-slot { margin-left: 6px; }
+/* A pencil where a session holds unsent text: on its row, its effort's row (with a count) and the Efforts button. */
+.draft-mark { flex: none; display: inline-flex; align-items: center; gap: 2px; color: var(--muted); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.effort .draft-mark { margin-left: auto; }
+.effort .draft-mark + .want-slot { margin-left: 6px; }
+.finder .hit .draft-mark { margin-right: 6px; }
+.bar button.tab .tab-draft { position: absolute; bottom: 0; right: -3px; display: grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--panel2); color: var(--text); box-shadow: 0 0 0 2px var(--rail-bg); }
+.bar button.tab .tab-draft svg { width: 9px; height: 9px; }
+/* Plan or interactive mode; autopilot, the usual one, shows nothing. */
+.sess .queued-badge { flex: none; font-size: 10px; line-height: 14px; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; color: var(--amber); }
+.sess .mode-badge { flex: none; font-size: 10px; line-height: 14px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
+/* Counts across every effort; each opens the next session it counts. */
+/* Open questions across sessions, pinned under the counts until each is answered. */
+.question-tray { display: flex; flex-direction: column; gap: 2px; }
+.question-tray ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.question-tray .question { display: flex; align-items: flex-start; gap: 8px; width: 100%; text-align: left; padding: 4px 6px; border: 0; border-radius: var(--r1); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
+.question-tray .question:hover { background: var(--panel2); }
+.question-tray li.current .question { background: var(--sel); }
+.question-tray .question .sig { flex: none; margin-top: 3px; }
+/* Two lines a row: session and age, then the question. The rest is in the tooltip; ⏱ marks a
+   question with a default answer and ⏸ one holding back scheduled checks. */
+.question-body { flex: 1; display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.question-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.question-session { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.question-mark, .question-age { flex: none; font-size: 11px; color: var(--muted); }
+.question-text { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.held-mark { color: var(--amber); }
+.held-mark { font-size: 12px; }
+.relay-note { font-size: 12px; color: var(--muted); margin: 4px 0; }
+.relay-note b { color: var(--text); font-weight: 600; }
+.fallback-note { font-size: 12px; color: var(--text); background: var(--warn-bg); border-left: 3px solid var(--amber); padding: 4px 8px; border-radius: var(--r1); margin: 4px 0; }
+.auto-answered { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--amber); margin-bottom: 2px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* A session's to-dos: stations on a line under the header, or stops down a column beside the thread.
+   Done is green, now is the accent and pulses, blocked is red, still to do is a hollow ring. */
+.todo-track { border-bottom: 1px solid var(--line); background: var(--panel0); font-size: 12.5px; }
+.todo-track summary { display: block; list-style: none; cursor: pointer; padding: 9px 16px 7px; }
+.todo-track summary::-webkit-details-marker { display: none; }
+.todo-track summary:focus-visible { outline-offset: -2px; }
+.todo-track summary:hover .stations::before { background: color-mix(in srgb, var(--line), var(--dim)); }
+.stations { --st: 12px; position: relative; display: flex; justify-content: space-between; list-style: none; margin: 0 2px; padding: 0; height: 16px; align-items: center; }
+.stations::before, .stations::after { content: ""; position: absolute; left: calc(var(--st) / 2); top: 7px; height: 2px; border-radius: 1px; }
+.stations::before { right: calc(var(--st) / 2); background: var(--line); }
+.stations::after { width: calc((100% - var(--st)) * var(--fill) / 100); background: var(--green); }
+.station { position: relative; z-index: 1; flex: 0 1 var(--st); min-width: 5px; aspect-ratio: 1; max-height: var(--st); box-sizing: border-box; border-radius: 50%; border: 2px solid var(--dim); background: var(--panel0); }
+.station.done { background: var(--green); border-color: var(--green); }
+.station.in_progress { background: var(--blue); border-color: var(--blue); animation: todo-now 1.8s ease-in-out infinite; }
+.station.blocked { border-color: var(--red); background: var(--err-bg); }
+@keyframes todo-now { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--blue) 45%, transparent); } 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--blue) 0%, transparent); } }
+@media (prefers-reduced-motion: reduce) { :root:not(.motion) .station.in_progress { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 30%, transparent); } }
+.todo-lines { display: flex; gap: 4px 16px; margin-top: 5px; color: var(--muted); min-width: 0; }
+.todo-lines > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.todo-lines b { color: var(--text); font-weight: 500; }
+.todo-count { flex: none; }
+.todo-now { flex: 1 1 auto; text-align: center; }
+.todo-next { flex: 0 1 auto; margin-left: auto; }
+.todo-blocked { color: var(--red); }
+.todo-track[open] summary { padding-bottom: 4px; }
+.todo-track > .todo-steps { padding: 6px 16px 10px; columns: 2 280px; column-gap: 28px; max-height: 40vh; overflow-y: auto; }
+.todo-track > .todo-more { padding: 0 16px 10px; }
+@media (max-width: 600px) { .todo-next { display: none; } .todo-now { text-align: right; } }
+
+.todo-column { flex: 0 0 280px; border-left: 1px solid var(--line); background: var(--panel0); padding: 14px 16px; overflow-y: auto; font-size: 13px; }
+.split.with-canvas > .todo-column { flex-basis: 240px; }
+.todo-column h2 { margin: 0; font-size: 13px; font-family: var(--font-head); }
+.todo-sum { font-size: 12px; margin: 2px 0 12px; }
+.todo-steps { list-style: none; margin: 0; padding: 0; }
+.step { position: relative; display: flex; gap: 10px; padding-bottom: 9px; line-height: 1.3; break-inside: avoid; }
+.step::before { content: ""; position: absolute; left: 6px; top: 15px; bottom: -1px; width: 2px; background: var(--line); }
+.step:last-child::before { display: none; }
+.step.done::before { background: var(--green); }
+.step .stop { flex: none; width: 14px; height: 14px; margin-top: 1px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--dim); background: var(--panel0); position: relative; z-index: 1; }
+.step.done .stop { background: var(--green); border-color: var(--green); }
+.step.done .step-text { color: var(--muted); }
+.step.in_progress .stop { background: var(--blue); border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 30%, transparent); }
+.step.in_progress .step-text { font-weight: 600; }
+.step.blocked .stop { border-color: var(--red); background: var(--err-bg); }
+.step-text { min-width: 0; overflow-wrap: anywhere; }
+.step-tag { display: block; font-size: 10.5px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--blue); }
+.step.blocked .step-tag { color: var(--red); }
+.todo-more { font-size: 12px; }
+.todo-track > .todo-steps .step::before { display: none; }
+
+.sess .todo-ring { flex: none; fill: none; stroke-width: 2.5; }
+.sess .todo-ring circle { stroke: color-mix(in srgb, var(--line), var(--dim)); }
+.sess .todo-ring .done { stroke: var(--green); }
+.sess .todo-ring .in_progress { stroke: var(--blue); }
+.sess .todo-ring .blocked { stroke: var(--red); }
+.watch-strip { list-style: none; margin: 0; padding: 6px 16px; border-bottom: 1px solid var(--line); background: var(--panel0); display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.watch-strip li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.watch-strip .watch-name { font-weight: 600; flex: none; }
+/* Says which kind of check a row is, at one width so the names line up. */
+.watch-strip .check-kind { flex: none; width: 52px; text-align: center; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: var(--r1); padding: 0 4px; }
+.watch-strip .watch-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.watch-strip li.failed .watch-status { color: var(--red); }
+.session-head .sched.failed { color: var(--red); }
+/* A prompt's text is an instruction to the agent, not a status, so it reads quieter than a watch's. */
+.watch-strip .watch-status.muted-text { color: var(--muted); }
+/* The timings stay whole while the status or prompt beside them gives way, and only in a narrow
+   window do they give way too, before the Stop button is pushed off. */
+.watch-strip .muted { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-left: auto; }
+/* Memory and Switchyard's own news, folded into one button at the foot. */
+.status { min-width: 0; flex: 0 1 auto; }
+.rail-foot .chip { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; max-width: 100%; font-variant-numeric: tabular-nums; }
+.chip .mini { display: block; width: 18px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; flex: none; }
+.chip .mini span { display: block; height: 100%; background: var(--green); }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); flex: none; }
+.chip .said { color: var(--blue); overflow: hidden; text-overflow: ellipsis; }
+.chip.tone-warn { color: var(--amber); border-color: var(--amber); }
+.chip.tone-bad { color: var(--red); border-color: var(--red); }
+.chip:is(.tone-warn, .tone-bad) .said { color: inherit; }
+.chip.tone-warn .dot, .chip.tone-warn .mini span { background: var(--amber); }
+.chip.tone-bad .dot, .chip.tone-bad .mini span { background: var(--red); }
+.rail-foot .chip { flex-direction: column; gap: 3px; }
+.rail-foot .chip .label { display: none; }
+/* Anchored to the foot, not the chip, and opening to the bar's right. */
+.status-pop { position: absolute; bottom: 0; left: calc(100% + 8px); width: 280px; z-index: 30; padding: 10px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel2); box-shadow: 0 6px 18px var(--shadow); display: flex; flex-direction: column; gap: 8px; font-size: 12px; }
+.status-pop .memory { border: 0; padding: 0; overflow-wrap: anywhere; }
+.status-pop .restart-note, .status-pop .muted { padding: 0; }
+.status-pop button { align-self: flex-start; }

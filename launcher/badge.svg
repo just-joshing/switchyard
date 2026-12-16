@@ -1,0 +1,8 @@
+<!-- Drawn over Switchyard's icon on a 1024 canvas: two stacked servers, so the broker reads as
+     Switchyard's background part. -->
+<circle cx="736" cy="736" r="196" fill="#0d1117"/>
+<circle cx="736" cy="736" r="168" fill="#388bfd"/>
+<rect x="636" y="642" width="200" height="80" rx="16" fill="#fff"/>
+<rect x="636" y="752" width="200" height="80" rx="16" fill="#fff"/>
+<circle cx="792" cy="682" r="16" fill="#388bfd"/>
+<circle cx="792" cy="792" r="16" fill="#388bfd"/>

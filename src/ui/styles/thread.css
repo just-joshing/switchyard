@@ -1,0 +1,192 @@
+/* The conversation: its header, the timeline, messages and the Markdown in them, and cards like
+   permission requests. */
+/* main */
+.main { display: flex; flex-direction: column; overflow: hidden; }
+.error { background: var(--err-bg); border-bottom: 1px solid var(--red); padding: 6px 12px; cursor: pointer; }
+.note { border-bottom: 1px solid var(--line); padding: 4px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.note[hidden] { display: none; }
+/* An update ready to load, offered over the top corner of the conversation rather than in the sidebar. */
+.session { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+.session-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+/* A zero basis lets the title shrink to make room, so only the buttons wrap when the pane is too narrow. */
+.session-head .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 0; min-width: 4em; }
+.session-head > .muted { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-head button { flex: none; white-space: nowrap; }
+.cloud-link { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; font-size: 12px; white-space: nowrap; color: var(--text); text-decoration: none; border: 1px solid var(--line); border-radius: var(--r1); }
+.cloud-link:hover { border-color: var(--muted); }
+.cloud-link.running { border-color: var(--green); }
+.cloud-icon { width: 13px; height: 9px; fill: var(--muted); }
+.cloud-link.running .cloud-icon { fill: var(--green); }
+.split { flex: 1; display: flex; overflow: hidden; }
+.split > .thread { flex: 1; position: relative; display: flex; min-width: 0; }
+.split.with-canvas > .thread { flex: 0 0 42%; border-right: 1px solid var(--line); }
+/* The timeline: a track down the thread's left edge, like VS Code's scrollbar, with a dot for each of
+   your messages placed by where it sits in the whole thread and a band over the part on screen. Dots
+   that would touch become thin lines. */
+.timeline { position: absolute; left: 3px; top: 16px; bottom: 16px; width: 14px; }
+.timeline::before { content: ""; position: absolute; left: 2px; top: -4px; bottom: -4px; width: 10px; border-radius: 5px; background: color-mix(in srgb, var(--muted) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted) 22%, transparent); }
+.timeline .here { position: absolute; left: 2px; width: 10px; min-height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--blue) 32%, transparent); pointer-events: none; }
+.timeline .tick { position: absolute; left: 0; width: 14px; height: 9px; margin-top: -4px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.timeline .tick::before { content: ""; position: absolute; left: 4px; top: 1.5px; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+.timeline .tick:hover::before, .timeline .tick:focus-visible::before, .timeline .tick.on::before { background: var(--blue); }
+.timeline.dense .tick::before { left: 3px; top: 3.5px; width: 8px; height: 2px; border-radius: 1px; }
+.timeline.dense .tick:is(:hover, :focus-visible, .on)::before { top: 3px; height: 3px; }
+.timeline .tick:focus-visible { outline: none; }
+.timeline .tick:focus-visible::before { box-shadow: 0 0 0 2px var(--blue); }
+.timeline-preview { position: absolute; left: 18px; translate: 0 -50%; z-index: 5; max-width: min(360px, 70vw); padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--r2); background: var(--panel2); color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 8px 24px var(--shadow); pointer-events: none; }
+.canvas-pane { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+.canvas-x { position: absolute; top: 8px; right: 10px; z-index: 2; width: 26px; height: 26px; padding: 0; border-radius: 50%; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); display: grid; place-items: center; }
+.canvas-x svg { display: block; }
+.canvas-x[hidden] { display: none; }
+.canvas-x:hover { color: var(--text); border-color: var(--muted); }
+.canvas { flex: 1; border: 0; background: var(--bg); }
+.canvas-switch > button { max-width: 260px; display: flex; gap: 4px; align-items: center; }
+.canvas-switch-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-switch > button { position: relative; display: flex; align-items: center; justify-content: center; padding: 4px 7px; }
+.auth-key { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.auth-count { position: absolute; top: -3px; right: -3px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--amber); color: var(--bg); font-size: 10px; font-weight: 600; line-height: 14px; text-align: center; }
+.canvas-menu { width: 300px; }
+.canvas-row { display: flex; align-items: center; border-radius: var(--r1); }
+.canvas-row:hover, .canvas-row.on { background: var(--accent-bg); }
+.canvas-row > .pin { flex: none; display: grid; place-items: center; padding: 6px 8px; color: var(--muted); }
+.canvas-row > .pin:hover, .canvas-row > .pin.on { color: var(--blue); }
+.canvas-row > button:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+button.on { border-color: var(--blue); color: var(--text); }
+.transcript { flex: 1; overflow-y: auto; background: var(--backdrop, none); background-attachment: local; padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; }
+/* Text scrolling up under the header fades out instead of being cut off at the line. */
+.transcript { mask-image: linear-gradient(to bottom, transparent, #000 16px); }
+/* Content and the message box sit 20px in from both sides. Once a session shows its timeline, which
+   covers the first 17px, the left side widens to 36px so the text keeps 20px clear of the track.
+   Phones hide the timeline. */
+@media (min-width: 601px) { .thread:has(> .timeline) > .transcript { padding-left: 36px; } }
+.transcript.empty { justify-content: center; align-items: center; }
+.transcript.follow { display: block; scrollbar-gutter: stable; container: thread / inline-size; }
+/* One reading column against the left edge, with the message box lined up under it. A laptop window
+   fills it; on a wider screen the spare room goes to the right. */
+:root { --thread-w: 1600px; }
+.transcript-body { display: flex; flex-direction: column; gap: 10px; max-width: var(--thread-w); margin-inline: 0 auto; }
+/* In a wide thread, the agent's side stops short of the right edge and yours of the left, so turns zigzag.
+   Measured on the thread, so a thread squeezed beside a canvas drops it. */
+@container thread (min-width: 760px) {
+  .transcript-body > :not(.user-turn, .msg.user) { max-width: 80%; }
+  .transcript-body .msg.user { max-width: 70%; }
+}
+/* Takes no room in the thread; sticks to the bottom of the view while you're scrolled up. */
+.jump-dock { position: sticky; bottom: 0; height: 0; }
+button.jump { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px;
+  border-radius: 999px; padding: 5px 10px; border-color: var(--muted); color: var(--text); box-shadow: 0 2px 10px var(--shadow); white-space: nowrap; }
+button.jump.fresh { border-color: var(--blue); }
+button.jump svg { display: block; }
+button.jump .working { padding: 0; gap: 3px; align-self: center; }
+button.jump .working span { width: 4px; height: 4px; }
+/* Long URLs and paths break mid-word rather than run past the bubble or the transcript's edge. */
+.msg, .command-result .md { overflow-wrap: break-word; }
+.msg a, .command-result .md a { overflow-wrap: anywhere; }
+/* A bare PR or issue link, shown as what it names: GitHub's state colours, then owner/repo#number. */
+a.ref { text-decoration: none; overflow-wrap: normal; }
+a.ref:hover { text-decoration: underline; }
+.ref .ref-icon { display: inline-block; vertical-align: -2px; margin-right: 4px; }
+.ref .ref-icon svg { display: block; }
+.ref .ref-id { color: var(--muted); font-weight: normal; }
+.ref-open .ref-icon { color: var(--green); }
+.ref-draft .ref-icon { color: var(--muted); }
+:is(.ref-merged, .ref-done) .ref-icon { color: var(--purple); }
+.ref-closed .ref-icon { color: var(--red); }
+.msg { max-width: var(--thread-w); }
+.msg > :first-child, .msg > div > :first-child, .command-result .md > :first-child { margin-top: 0; } .msg > :last-child, .msg > div > :last-child, .command-result .md > :last-child { margin-bottom: 0; }
+.msg.user { align-self: flex-end; background: var(--accent-bg); border: 1px solid var(--accent-line); border-radius: var(--r3); padding: 8px 12px; max-width: 75%; }
+.msg.user .answer-to { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
+.msg.user details.answer-to { white-space: normal; overflow: visible; }
+.msg.user details.answer-to > summary span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg.user details.answer-to > summary::after { content: "▸"; flex: none; transition: transform .15s; }
+.msg.user details.answer-to[open] > summary::after { transform: rotate(90deg); }
+.msg.user details.answer-to[open] > summary .q { display: none; }
+@media (prefers-reduced-motion: reduce) { :root:not(.motion) .msg.user details.answer-to > summary::after { transition: none; } }
+.answer-to .asked { font-size: 13px; color: var(--text); border-left: 2px solid var(--accent-line); padding-left: 10px; margin: 6px 0 8px; display: flex; flex-direction: column; gap: 6px; }
+.answer-to .asked .msg { max-width: none; }
+.asked-choices { margin: 0; padding-left: 18px; color: var(--muted); }
+.asked-choices li.picked { color: var(--text); font-weight: 600; }
+.asked-choices li.picked::marker { content: "✓ "; }
+/* Rounding every corner makes the left border bend round the top and bottom and taper to nothing. */
+.msg.peer { border-left: 3px solid var(--blue); padding: 4px 10px; background: var(--peer-bg); border-radius: var(--r2); }
+.msg.peer .from { color: var(--blue); font-size: 12px; margin-bottom: 2px; display: flex; gap: 4px; white-space: nowrap; }
+.msg.peer .from .who { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.msg.peer .from .id { flex: none; }
+.msg.assistant.streaming::after { content: "▍"; color: var(--green); animation: pulse 1s infinite; }
+/* Headings step down in clear sizes from h1 to h6; the smallest stays just under the text size. */
+:where(.msg, .command-result .md) :is(h1, h2, h3, h4, h5, h6) { margin: 16px 0 6px; line-height: 1.25; font-weight: 600; }
+:where(.msg, .command-result .md) h1 { font-size: 1.75em; }
+:where(.msg, .command-result .md) h2 { font-size: 1.45em; }
+:where(.msg, .command-result .md) h3 { font-size: 1.2em; }
+:where(.msg, .command-result .md) h4 { font-size: 1.05em; }
+:where(.msg, .command-result .md) h5 { font-size: .95em; }
+:where(.msg, .command-result .md) h6 { font-size: .9em; }
+:where(.msg, .command-result .md) hr { border: 0; border-top: 2px solid color-mix(in srgb, var(--text) 30%, transparent); margin: 14px 0; }
+.msg pre { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r1); padding: 8px; overflow-x: auto; }
+/* Markdown inside messages. Translucent tints, so they read on both your blue bubbles and the page. */
+.msg :not(pre) > code, .command-result .md :not(pre) > code { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 4px; padding: 1px 5px; }
+.msg blockquote, .command-result .md blockquote { margin: 8px 0; padding: 0 0 0 10px; border-left: 3px solid color-mix(in srgb, var(--text) 20%, transparent); color: var(--muted); }
+.msg blockquote > :first-child, .command-result .md blockquote > :first-child { margin-top: 0; } .msg blockquote > :last-child, .command-result .md blockquote > :last-child { margin-bottom: 0; }
+.msg.user blockquote { color: var(--quote); }
+/* In a question, quoted text is usually the exact text the agent wants to post, so it reads like the comment it will become rather than fading back. */
+.msg.question blockquote { color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r2); padding: 8px 12px; }
+.msg.question blockquote blockquote { background: var(--panel2); }
+.verdict { display: inline-block; font-size: 12px; font-weight: 600; line-height: 18px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--muted); color: var(--text); }
+.verdict-approve { border-color: var(--green); color: var(--green); }
+.verdict-request { border-color: var(--red); color: var(--red); }
+.msg ul, .msg ol, .command-result .md ul, .command-result .md ol { padding-left: 22px; margin: 6px 0; }
+.msg li + li { margin-top: 2px; }
+/* A blank line between items wraps each in a paragraph; keep those close to a tight list's spacing. */
+.msg li > p { margin: 0; }
+.msg li > p + p { margin-top: 4px; }
+.msg li:has(> p) + li { margin-top: 4px; }
+.msg li > ul, .msg li > ol { margin: 2px 0 0; }
+/* Back-to-back lists (say, "-" then "*") are separate lists, so they get a visible gap. */
+.msg ul + ul, .msg ol + ol, .msg ul + ol, .msg ol + ul { margin-top: 12px; }
+/* Rules between rows only, so a findings or status table reads as a list rather than a spreadsheet grid. */
+.msg table { border-collapse: collapse; display: block; overflow-x: auto; margin: 8px 0; }
+.msg td, .msg th { padding: 6px 16px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+.msg th { font-weight: 600; border-bottom-color: var(--dim); }
+.msg tr:last-child td { border-bottom: none; }
+details > summary { cursor: pointer; color: var(--muted); list-style: none; display: flex; align-items: center; gap: 6px; }
+details > summary::-webkit-details-marker { display: none; }
+.reasoning > div { color: var(--muted); border-left: 2px solid var(--line); padding-left: 10px; margin-top: 6px; }
+.tools { border: 1px solid var(--line); border-radius: var(--r2); padding: 6px 10px; max-width: var(--thread-w); }
+.tools > summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tool { margin: 6px 0 0 12px; }
+.tool summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tool pre { max-height: 300px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r1); padding: 8px; margin: 6px 0 0; white-space: pre-wrap; }
+.shell-run { max-width: var(--thread-w); border: 1px solid var(--line); border-radius: var(--r2); padding: 6px 10px; }
+.shell-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.shell-head code { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shell-run pre { max-height: 300px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r1); padding: 8px; margin: 6px 0 0; white-space: pre-wrap; }
+.line { color: var(--muted); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.err { color: var(--red); }
+.sub-report { margin: 4px 0 0 17px; }
+.sub-report summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.sub-report .md { border-left: 2px solid var(--line); padding-left: 10px; margin-top: 4px; }
+.card { border: 1px solid var(--amber); background: var(--panel2); border-radius: var(--r3); padding: 12px; max-width: var(--thread-w); display: flex; flex-direction: column; gap: 8px; }
+.card-title { font-weight: 600; }
+.card .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.card-title > p { margin: 0; }
+/* One choice per row, so long ones read as sentences instead of wrapping into a jagged row. */
+:is(.card, .answer-dock) .choices { display: flex; flex-direction: column; gap: 6px; }
+:is(.card, .answer-dock) .choices button { text-align: left; padding: 6px 10px; display: flex; align-items: baseline; gap: 8px; background: var(--bg); }
+:is(.card, .answer-dock) .choices kbd { flex: none; min-width: 18px; padding: 0 4px; border: 1px solid var(--field); border-radius: 4px; font: 11px/16px var(--font-mono); text-align: center; color: var(--muted); }
+/* Long labels wrap rather than ellipsise, so every option can be read before picking it. The key and
+   the Recommended badge stay on the first line's baseline. */
+:is(.card, .answer-dock) .choices .choice-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+:is(.card, .answer-dock) .choices button.recommended { border-color: var(--blue); }
+:is(.card, .answer-dock) .rec-tag { flex: none; font-size: 11px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--blue); color: var(--blue); }
+.card.ask:focus { outline: none; }
+/* Thicken the card's own amber border rather than ringing it in a second color. */
+.card.ask:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--amber); }
+.card input { width: 100%; }
+.field { display: flex; flex-direction: column; gap: 3px; }
+fieldset.field { border: 0; padding: 0; margin: 0; }
+fieldset.field legend { padding: 0; margin-bottom: 3px; }
+.card .check input { width: auto; }
+.permission > code { overflow-wrap: anywhere; }
+.permission pre { max-height: 300px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r1); padding: 8px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.permission details pre { margin-top: 6px; }
+.permission-warning { background: var(--warn-bg); border-left: 3px solid var(--amber); padding: 6px 8px; border-radius: var(--r1); white-space: pre-wrap; }

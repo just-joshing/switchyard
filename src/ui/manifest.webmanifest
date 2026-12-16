@@ -1,0 +1,10 @@
+{
+  "id": "/",
+  "name": "Switchyard",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d1117",
+  "theme_color": "#131921",
+  "icons": [{ "src": "/ui/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

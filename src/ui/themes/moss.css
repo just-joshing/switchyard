@@ -1,0 +1,11 @@
+/* Forest floor: muted greens and sage, nothing neon, and signal lights that don't glow. Links and the
+   accent are lichen teal, since a green accent reads as status and blurs into the green-grey text. */
+[data-theme="moss"] {
+  --theme-name: "Moss";
+  --bg0: #141915; --panel0: #1a211c; --panel2: #1f2721; --line: #2c372f; --text: #e6ebe6; --muted: #a0aba2;
+  --green: #84b98f; --amber: #d4ad62; --red: #dc8574; --dim: #66736a; --field: #66736a; --blue: #7cc6c0; --purple: #a371f7;
+  --sel: #233028; --accent-bg: #223129; --accent-line: #3c5646; --peer-bg: #18201b; --quote: #d3dcd4;
+  --warn-bg: #332a12; --err-bg: #391e1a; --idle: #598063;
+  --primary: #4b7a57; --primary-line: #84b98f; --stop: #a4493a; --shadow: #000a; --scrim: #000a;
+  --glow: 0;
+}

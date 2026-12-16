@@ -1,0 +1,51 @@
+/* Base styles for bare elements, drawn in the theme's variables. The themes themselves are files in
+   themes/, and the broker serves them after this file as part of /ui/theme.css (see
+   src/broker/themes.ts); theme.js sets data-theme on <html> before the page paints. Page canvas html
+   blocks load theme.css alone, so nothing here may target the app's own class names. */
+/* Nerd Font icons (Private Use Area code points like U+F0200) only exist in a Nerd Font installed on this
+   Mac. These faces cover just that range, so they can lead every font stack without touching ordinary
+   text or line height. They have to lead: at semibold heading sizes the system font claims these code
+   points and draws a box, so a Nerd Font later in the stack is never asked. */
+@font-face {
+  font-family: "Nerd Font Icons";
+  src: local("SymbolsNF"), local("Symbols Nerd Font"), local("HackNFP-Regular"), local("Hack Nerd Font Propo Regular"), local("HackNF-Regular"), local("Hack Nerd Font Regular");
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+@font-face {
+  font-family: "Nerd Font Icons Mono";
+  src: local("SymbolsNFM"), local("Symbols Nerd Font Mono"), local("HackNFM-Regular"), local("Hack Nerd Font Mono Regular"), local("HackNF-Regular"), local("Hack Nerd Font Regular");
+  unicode-range: U+E000-F8FF, U+F0000-FFFFD;
+}
+
+/* The side lists (effort rail and session list) take a theme's lighter tone and the conversation its
+   darker one. Rules that match [data-theme] restyle theme cards, which wear their own. */
+:root, [data-theme] { --bg: var(--bg0); --panel: var(--panel0); --rail-bg: var(--panel); }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r1); padding: 4px 10px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--primary); border-color: var(--primary-line); color: var(--on-solid); }
+button.warn { background: var(--warn-bg); border-color: var(--amber); }
+button.ghost { background: transparent; border-color: transparent; color: var(--muted); text-align: left; }
+button.ghost:hover:not(:disabled) { color: var(--text); border-color: var(--line); }
+button.ghost:disabled { opacity: .45; cursor: default; }
+button.small { padding: 2px 8px; font-size: 12px; }
+input, select, textarea { background: var(--bg); border: 1px solid var(--field); border-radius: var(--r1); padding: 5px 8px; }
+input:focus, textarea:focus, select:focus { outline: none; border-color: var(--blue); }
+/* The default placeholder grey is 4.1:1 on this background. */
+::placeholder { color: var(--muted); opacity: 1; }
+/* Chromium draws the native arrow hard against the border, ignoring padding, so draw our own. */
+select, button.choice {
+  appearance: none; padding-right: 28px; cursor: pointer;
+  /* Two diagonal strokes in the theme's --muted, since an SVG data URL can't read a variable. */
+  background-image:
+    linear-gradient(to bottom left, transparent calc(50% - .75px), var(--muted) calc(50% - .75px) calc(50% + .75px), transparent calc(50% + .75px)),
+    linear-gradient(to bottom right, transparent calc(50% - .75px), var(--muted) calc(50% - .75px) calc(50% + .75px), transparent calc(50% + .75px));
+  background-repeat: no-repeat; background-position: right 15px center, right 11px center; background-size: 4px 4px;
+}
+/* Edge's default focus ring is near-black, which disappears on these dark panels. */
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+[role="button"]:focus-visible { outline-offset: -2px; }
+code, pre { font-family: var(--font-mono); font-size: 12px; }
+a { color: var(--blue); }

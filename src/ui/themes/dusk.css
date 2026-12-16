@@ -1,0 +1,10 @@
+/* Violet evening sky with a lavender accent. */
+[data-theme="dusk"] {
+  --theme-name: "Dusk";
+  --bg0: #17141f; --panel0: #1f1a2b; --panel2: #251f33; --line: #322a45; --text: #eee9f7; --muted: #a79fbc;
+  --green: #6fd49a; --amber: #f0b45c; --red: #f27a8c; --dim: #6e6684; --field: #6e6684; --blue: #b9a0ff; --purple: #a371f7;
+  --sel: #2a2339; --accent-bg: #2e2549; --accent-line: #53428c; --peer-bg: #1d1830; --quote: #ddd6ef;
+  --warn-bg: #372a10; --err-bg: #3d1a26; --idle: #417c5d;
+  --primary: #6a4fc4; --primary-line: #b9a0ff; --stop: #b33a55; --shadow: #000a; --scrim: #000a;
+  --r1: 8px; --r2: 10px; --r3: 14px;
+}
