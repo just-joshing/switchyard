@@ -5,13 +5,13 @@ const at = "2026-12-16T10:00:00.000Z";
 const session = (id: string, more: object = {}) => ({ id, title: id, status: "idle" as const, createdAt: at, lastActiveAt: at, ...more });
 
 test("a search hit opens its conversation, a Page beside the chat that made it, a file's conversation, or a PR at its own address", async () => {
-  const { hitLine, hitTarget } = await import("../src/next/places.ts");
+  const { hitLine, hitTarget } = await import("../src/ui/places.ts");
   const conv = { id: "top", title: "NAS move", closed: false };
   const hit = (kind: any, more: object = {}) => ({ kind, title: "t", sessionId: "worker", conversation: conv, ...more });
 
-  assert.deepEqual(hitTarget(hit("conversation", { sessionId: "top" })), { path: "/next/s/top" });
-  assert.deepEqual(hitTarget(hit("page", { instanceId: "plan 1", url: "http://127.0.0.1:7340/ui/page.html?id=plan" })), { path: "/next/s/worker?canvas=plan%201" });
-  assert.deepEqual(hitTarget(hit("file", { url: "/Users/me/notes.md" })), { path: "/next/s/top" });
+  assert.deepEqual(hitTarget(hit("conversation", { sessionId: "top" })), { path: "/s/top" });
+  assert.deepEqual(hitTarget(hit("page", { instanceId: "plan 1", url: "http://127.0.0.1:7340/ui/page.html?id=plan" })), { path: "/s/worker?canvas=plan%201" });
+  assert.deepEqual(hitTarget(hit("file", { url: "/Users/me/notes.md" })), { path: "/s/top" });
   assert.deepEqual(hitTarget(hit("pr", { url: "https://github.com/o/r/pull/1" })), { url: "https://github.com/o/r/pull/1" });
 
   assert.equal(hitLine(hit("conversation", { sessionId: "top" })), "");
@@ -21,7 +21,7 @@ test("a search hit opens its conversation, a Page beside the chat that made it, 
 });
 
 test("with nothing typed, search offers open top-level conversations, newest first", async () => {
-  const { recentHits } = await import("../src/next/places.ts");
+  const { recentHits } = await import("../src/ui/places.ts");
   const hits = recentHits([
     session("old", { lastActiveAt: "2026-12-15T10:00:00.000Z" }),
     session("new", { lastActiveAt: "2026-12-16T12:00:00.000Z" }),
@@ -32,7 +32,7 @@ test("with nothing typed, search offers open top-level conversations, newest fir
 });
 
 test("an automation's mark and state say whether its last run failed, needs you or is running, else when it runs next", async () => {
-  const { automationState, runMark } = await import("../src/next/places.ts");
+  const { automationState, runMark } = await import("../src/ui/places.ts");
   const sessions: Record<string, any> = {
     asking: session("asking", { questions: [{ requestId: "q", kind: "ask", text: "?", ts: at }] }),
     busy: session("busy", { status: "running" }),
@@ -59,7 +59,7 @@ test("an automation's mark and state say whether its last run failed, needs you 
 });
 
 test("pasted pictures are numbered, and a picture named like one already there gets a number of its own", async () => {
-  const { named } = await import("../src/next/pictures.ts");
+  const { named } = await import("../src/ui/pictures.ts");
   const pic = (name: string, mimeType = "image/png") => ({ name, mimeType, data: "" });
   assert.deepEqual(named([pic("pasted-1.png")], [pic("image.png", "image/jpeg"), pic("image.png")], true).map((p) => p.name), ["pasted-2.jpg", "pasted-3.png"]);
   assert.deepEqual(named([pic("shot.png"), pic("shot-2.png")], [pic("shot.png"), pic("notes")], false).map((p) => p.name), ["shot-3.png", "notes"]);
@@ -68,7 +68,7 @@ test("pasted pictures are numbered, and a picture named like one already there g
 });
 
 test("a picture's marker goes in at the cursor with a space either side, and comes out with the space before it", async () => {
-  const { insertAt, withoutMarker } = await import("../src/next/pictures.ts");
+  const { insertAt, withoutMarker } = await import("../src/ui/pictures.ts");
   assert.deepEqual(insertAt("see this", 3, 3, "[image: a.png]"), { text: "see [image: a.png] this", caret: 18 });
   assert.deepEqual(insertAt("", 0, 0, "[image: a.png]"), { text: "[image: a.png]", caret: 14 });
   // A paste replaces the selection and leaves a space after, so typing doesn't run into it.
@@ -78,7 +78,7 @@ test("a picture's marker goes in at the cursor with a space either side, and com
 });
 
 test("pictures from a message taken back are renamed, markers too, when the box already has one by that name", async () => {
-  const { rejoin } = await import("../src/next/pictures.ts");
+  const { rejoin } = await import("../src/ui/pictures.ts");
   const pic = (name: string) => ({ name, mimeType: "image/png", data: "" });
   const back = rejoin([pic("pasted-1.png")], [pic("pasted-1.png"), pic("other.png")], "look at [image: pasted-1.png] and [image: other.png]");
   assert.deepEqual(back.pictures.map((p) => p.name), ["pasted-1-2.png", "other.png"]);
@@ -90,7 +90,7 @@ test("pictures from a message taken back are renamed, markers too, when the box 
 });
 
 test("a form's fields come from its schema, and its answer leaves out what's empty and names required fields still missing", async () => {
-  const { formFields, formContent } = await import("../src/next/forms.ts");
+  const { formFields, formContent } = await import("../src/ui/forms.ts");
   const { fields, unsupported } = formFields({
     required: ["name", "size"],
     properties: {
@@ -111,14 +111,14 @@ test("a form's fields come from its schema, and its answer leaves out what's emp
 });
 
 test("a form starts from its schema's defaults, so a confirm that defaults to yes sends yes", async () => {
-  const { formFields, formContent, startValues } = await import("../src/next/forms.ts");
+  const { formFields, formContent, startValues } = await import("../src/ui/forms.ts");
   const { fields } = formFields({ required: ["confirmed"], properties: { confirmed: { type: "boolean", default: true }, n: { type: "integer", default: 3 }, k: { type: "array", items: { enum: ["a", "b"] }, default: ["b"] } } });
   assert.deepEqual(startValues(fields), { confirmed: true, n: "3", k: ["b"] });
   assert.deepEqual(formContent(fields, startValues(fields)).content, { confirmed: true, n: 3, k: ["b"] });
 });
 
 test("moving to another model keeps the effort it has, else takes the model's default, and drops long context it lacks", async () => {
-  const { switchTo, modelLabel } = await import("../src/next/models.ts");
+  const { switchTo, modelLabel } = await import("../src/ui/models.ts");
   const opus = { id: "opus", name: "Claude Opus", efforts: ["low", "high", "max"], defaultEffort: "low", longContext: true };
   const gpt = { id: "gpt", name: "GPT", efforts: ["low", "medium"], longContext: false };
   const auto = { id: "auto", name: "Auto", efforts: [], longContext: false };
@@ -130,7 +130,7 @@ test("moving to another model keeps the effort it has, else takes the model's de
 });
 
 test("a new conversation starts from the last pick fitted to its model, or the broker's defaults when that model is gone", async () => {
-  const { startFrom } = await import("../src/next/models.ts");
+  const { startFrom } = await import("../src/ui/models.ts");
   const opus = { id: "opus", name: "Opus", efforts: ["low", "high"], longContext: false };
   const defaults = { model: "sonnet", effort: "medium" };
   assert.deepEqual(startFrom({ models: [opus], defaults }, { model: "opus", effort: "max", context: "long_context" }), { model: "opus", effort: "high", context: undefined });
@@ -139,7 +139,7 @@ test("a new conversation starts from the last pick fitted to its model, or the b
 });
 
 test("slash suggestions: names that start with what's typed come first, then those containing it, then a command's own choices or /model's models", async () => {
-  const { suggest } = await import("../src/next/slash.ts");
+  const { suggest } = await import("../src/ui/slash.ts");
   const cmd = (name: string, more: object = {}) => ({ name, aliases: [], description: name, ...more });
   const commands = [cmd("every", { hint: "<interval> <prompt>" }), cmd("exit", { aliases: ["quit"] }), cmd("review", { kind: "skill" }), cmd("model"), cmd("theme", { choices: [{ name: "dark", description: "" }, { name: "daylight", description: "" }] })];
 
@@ -155,7 +155,7 @@ test("slash suggestions: names that start with what's typed come first, then tho
 });
 
 test("the status button names the memory, or a restart held up by a question, or an update, and turns amber or red when it should", async () => {
-  const { chip } = await import("../src/next/status.ts");
+  const { chip } = await import("../src/ui/status.ts");
   const r = (more: object = {}) => ({ level: 1, availablePct: 60, usedMB: 38 * 1024, totalMB: 64 * 1024, ok: true, ownMB: 900, other: { count: 0, mb: 0 }, queued: [], ...more });
   assert.deepEqual(chip(r(), undefined, 0, false), { tone: "good", label: "38/64 GB", said: "Mac memory 38/64 GB in use" });
   assert.equal(chip(r({ queued: ["NAS move"] }), undefined, 0, false).tone, "warn");
@@ -167,7 +167,7 @@ test("the status button names the memory, or a restart held up by a question, or
 });
 
 test("a window learns of an update when the broker's files or its commit move past what it loaded, and not before", async () => {
-  const state = await import("../src/next/state.ts");
+  const state = await import("../src/ui/state.ts");
   const snap = (ui: string, commit: string) => state.take({ type: "snapshot", ui, commit, sessions: [] });
   snap("u1", "c1");
   assert.equal(state.current().newerUi, undefined);
@@ -180,7 +180,7 @@ test("a window learns of an update when the broker's files or its commit move pa
 });
 
 test("a taken-back picture whose name has a bracket in it still gets its marker renamed", async () => {
-  const { rejoin } = await import("../src/next/pictures.ts");
+  const { rejoin } = await import("../src/ui/pictures.ts");
   const pic = (name: string) => ({ name, mimeType: "image/png", data: "" });
   assert.equal(rejoin([pic("scan].png")], [pic("scan].png")], "see [image: scan].png]").text, "see [image: scan]-2.png]");
 });

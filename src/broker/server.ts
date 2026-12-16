@@ -1,32 +1,28 @@
 // HTTP API and UI. It listens on loopback only, and `tailscale serve` can bring the owner's other
 // devices to it (see refuse). Requests must come from Switchyard's own origin, so a web page in
 // another tab can't drive sessions.
-import { createReadStream, existsSync, realpathSync } from "node:fs";
+import { createReadStream, realpathSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { accept } from "./ws.ts";
-import { bridge, endShell, listShells } from "./shells.ts";
-import { size } from "../shells/protocol.ts";
 import { stripTypeScriptTypes } from "node:module";
 import { basename, extname, join, normalize } from "node:path";
 import { execFile } from "node:child_process";
-import { describe, mergePrompt, parse as parseLink, refs, watching } from "./github.ts";
-import { apply as cleanUp, defaultProtected, lookupBranchPr, lookupPr, plan as cleanupPlan, type Deps as CleanupDeps } from "./cleanup.ts";
+import { parse as parseLink } from "./github.ts";
 import { insideFile, type AddOnFolders } from "./addons.ts";
 import type { Automations } from "./automations.ts";
 import { addPrompt } from "./customize.ts";
 import type { Hub } from "./hub.ts";
 import type { AgentMode } from "./permissions.ts";
-import { CLI_PKG, COPILOT_REVIEW, FRAME_PORT, HOME, PORT, ROOT, SRC, STATE_DIR } from "./paths.ts";
+import { CLI_PKG, COPILOT_REVIEW, FRAME_PORT, HOME, PORT, ROOT, STATE_DIR } from "./paths.ts";
 import { promisify } from "node:util";
 import type { Metrics } from "./metrics.ts";
 import type { ResourceMonitor } from "./resources.ts";
 import { SCRATCH_ID, type Store } from "./store.ts";
 import type { Image } from "./models.ts";
 import { focusedPlacement } from "./windows.ts";
-import { isNextWindow, owningWindow, popOutOf } from "../ui/links.ts";
+import { owningWindow, windowName } from "../ui/links.ts";
 import { isRepo } from "./remote.ts";
-import { tracksGoals } from "./goals.ts";
 import { EDGE_APPS_DIR, installedApp, openEdgeWindow } from "./edge.ts";
 import { changeImage, changesSince } from "./changes.ts";
 import { actTarget, type NoticeBoard, noticeFile } from "./notices.ts";
@@ -36,7 +32,7 @@ import { VIDEO_TYPES } from "./page.ts";
 import { quietHoursPatch } from "./quiet-hours.ts";
 import { servedPort, tailnet, type Tailnet } from "./tailnet.ts";
 import { Frames, isLocal as isLocalUrl } from "./frames.ts";
-import { SecretRequests, secretRoute, type SecretRequestView } from "./secret-requests.ts";
+import { SecretRequests, secretRoute } from "./secret-requests.ts";
 import { themeCss } from "./themes.ts";
 import { Improvements, parseReport, undoPrompt } from "./improvements.ts";
 import { copilotStatus, installed, markReviewed } from "./copilot-review.ts";
@@ -44,8 +40,6 @@ import { linkedCli } from "./updates.ts";
 
 const UI_DIR = join(ROOT, "src/ui");
 const WEB_LINK = /^https?:\/\/\S+$/;
-// The new UI, built next to today's until it replaces it.
-const NEXT_DIR = join(ROOT, "src/next");
 // Switchyard's own commands, listed alongside the session's.
 const EXIT_COMMAND = { name: "exit", aliases: ["close", "quit"], description: "Close this session: stop it, park it, and take it out of the list", kind: "client", choices: [], duringRun: true };
 const RESTART_COMMAND = { name: "restart", aliases: [], description: "Restart Switchyard's broker; sessions keep running", kind: "client", choices: [], duringRun: true };
@@ -57,10 +51,6 @@ const VENDOR: Record<string, string> = {
   "htm.mjs": "node_modules/htm/dist/htm.mjs",
   "marked.mjs": "node_modules/marked/lib/marked.esm.js",
   "purify.mjs": "node_modules/dompurify/dist/purify.es.mjs",
-  // The Shell panel's terminal, served from here so it works when the Mac can't reach the internet.
-  "xterm.mjs": "node_modules/@xterm/xterm/lib/xterm.mjs",
-  "xterm.css": "node_modules/@xterm/xterm/css/xterm.css",
-  "xterm-fit.mjs": "node_modules/@xterm/addon-fit/lib/addon-fit.mjs",
 };
 const TYPES: Record<string, string> = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".mjs": "text/javascript", ".ts": "text/javascript", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
 
@@ -82,7 +72,6 @@ export function addOnPatch(body: Record<string, unknown>): { title?: string; ico
   }
   return out;
 }
-const cleanupDeps = (effortDir: string): CleanupDeps => ({ lookupPr, branchPr: lookupBranchPr, effortDir, src: SRC, protect: defaultProtected(effortDir) });
 
 export class Server {
   /** Pages listening for events, over a WebSocket or (for pages loaded before it) an EventSource. */
@@ -91,15 +80,11 @@ export class Server {
   /** Windows with a live page connected, by id, counting connections (a reload briefly has two). */
   private openWindows = new Map<string, number>();
   /** Secrets a local command waits on someone to fill from a window (see secret-requests.ts). */
-  private secrets = new SecretRequests((open) => { this.broadcast({ type: "secret-requests", open }); this.onSecretRequests?.(open); });
-  /** What runs changed on their own, for the new UI's "Switchyard got better" row. */
+  private secrets = new SecretRequests((open) => this.broadcast({ type: "secret-requests", open }));
+  /** What runs changed on their own, for the app's "Switchyard got better" row. */
   private improvements = new Improvements(join(STATE_DIR, "improvements"), (reports) => this.broadcast({ type: "improvements", reports }));
   /** Changes whose undo session is being started, so a second click from another window doesn't start another. */
   private undoing = new Set<string>();
-  /** Called whenever the open secret requests change, after the windows are told. */
-  onSecretRequests?: (open: SecretRequestView[]) => void;
-  /** Sends a test push to the phone, whether or not pushing is on. */
-  testPush?: () => Promise<boolean>;
   /** Stops new secret requests, for a restart that's waiting, and says whether a command still waits on a card. */
   drainSecrets = (): boolean => {
     this.secrets.closing = true;
@@ -146,9 +131,6 @@ export class Server {
       const refusal = refuse(req, net);
       if (refusal) return socket.end(`HTTP/1.1 403 Forbidden\r\n\r\n${refusal}`);
       const url = URL.parse(req.url ?? "/", `http://${req.headers.host}`);
-      // A shell gets the same checks as the event stream and every other request, above: there's
-      // no separate way in.
-      if (url?.pathname === "/api/shell") return this.socketShell(req, socket, url.searchParams);
       if (url?.pathname !== "/api/events") return socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
       this.socketEvents(req, socket, url.searchParams.get("window") ?? undefined);
     });
@@ -192,13 +174,6 @@ export class Server {
     return { efforts: this.store.efforts(), sessions: this.hub.summaries(), external: this.hub.externalSessions(), windows: this.store.windows(), resources: this.resources.current, metrics: this.metrics.tallies(), openWindows: [...this.openWindows.keys()], settings: this.store.settings(), addons: this.hub.addons(), secretRequests: this.secrets.list(), improvements: this.improvements.list(), ...this.status() };
   }
 
-  /** Whether a session in the effort is mid-turn, so its worktrees may be in use. */
-  private working(effortId: string): boolean {
-    const busy = (s: string) => s === "running" || s === "waiting" || s === "starting";
-    return this.hub.summaries().some((s) => s.effortId === effortId && busy(s.status))
-      || this.hub.externalSessions().some((x) => x.effortId === effortId && x.live && busy(x.status));
-  }
-
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const refusal = refuse(req, await tailnetFor(req));
     if (refusal) return send(res, 403, { error: refusal });
@@ -210,12 +185,19 @@ export class Server {
     }
     const body = req.method === "GET" ? {} : await readJson(req);
 
-    if (url.pathname === "/") return file(res, join(UI_DIR, "index.html"));
-    // Shared links to a session or an effort; the page reads which from its path.
-    if ((parts[0] === "s" || parts[0] === "e") && parts.length === 2) return file(res, join(UI_DIR, "index.html"));
-    if (parts[0] === "ui") return this.ui(res, UI_DIR, parts.slice(1).join("/"));
-    if (parts[0] === "next" && (parts.length === 1 || ((parts[1] === "s" || parts[1] === "a") && parts.length === 3) || (["better", "automations", "settings"].includes(parts[1]) && parts.length === 2))) return file(res, join(NEXT_DIR, "index.html"));
-    if (parts[0] === "next") return this.ui(res, NEXT_DIR, parts.slice(1).join("/"));
+    // The app's screens, which it reads from the path: the list, a conversation, an add-on, and the rest.
+    if (isScreen(parts)) return file(res, join(UI_DIR, "index.html"));
+    // Addresses from before the app moved to /, kept so open windows and old links still land.
+    // Built from the path's parts, so "/next//host/..." can't become a link to another site.
+    if (parts[0] === "next" && isScreen(parts.slice(1))) return redirect(res, `/${parts.slice(1).join("/")}${url.search}`);
+    // An effort's link opens its lead's conversation.
+    if (parts[0] === "e" && parts.length === 2) {
+      let effortId = parts[1];
+      try { effortId = decodeURIComponent(effortId); } catch {}
+      const lead = this.store.effort(effortId)?.leadId;
+      return redirect(res, `${lead ? `/s/${encodeURIComponent(lead)}` : "/"}${url.search}`);
+    }
+    if (parts[0] === "ui") return this.ui(res, parts.slice(1).join("/"));
     if (parts[0] === "addons" && parts[1]) return this.addonFile(res, parts[1], parts.slice(2).join("/"), url.searchParams.get("theme"));
     if (parts[0] === "vendor" && VENDOR[parts[1]]) return file(res, join(ROOT, VENDOR[parts[1]]));
     if (parts[0] !== "api") return send(res, 404, { error: "not found" });
@@ -328,40 +310,8 @@ export class Server {
       case "POST pages/:id/send":
         await this.hub.pages.send(url.searchParams.get("session") ?? "", id, String(body.block ?? ""), String(body.text ?? ""));
         return send(res, 200, {});
-      case "GET shells": return send(res, 200, { shells: await listShells() });
-      case "DELETE shells/:id": await endShell(id); return send(res, 200, {});
-      case "POST refs": return send(res, 200, { refs: await refs((Array.isArray(body.urls) ? body.urls : []).map(String).slice(0, 100)) });
       case "POST locate": return send(res, 200, { paths: await locate(body.files ?? [], body.folders ?? []) });
       case "GET events": return this.events(res, url.searchParams.get("window") ?? undefined);
-      case "POST efforts": return send(res, 200, await this.createEffort(body));
-      case "GET efforts/:id/board": {
-        const effort = this.store.effort(id);
-        if (!effort) return send(res, 404, { error: "no effort" });
-        const fresh = url.searchParams.has("fresh");
-        const links = await Promise.all(effort.links.map((l) => describe(l, fresh).then(({ body: _b, ...rest }) => rest)));
-        return send(res, 200, { links });
-      }
-      case "PATCH efforts/:id": {
-        if (body.archivedAt && this.store.effort(id)?.scratch) return send(res, 400, { error: "Scratch can't be archived" });
-        if ((body.goal || body.area !== undefined) && !tracksGoals(this.store.effort(id) ?? { id })) return send(res, 400, { error: "Scratch and Automation runs don't keep a goal" });
-        if (body.goal && (body.area ?? this.store.effort(id)?.area)) return send(res, 400, { error: 'An area has no goal. Use "Give it a goal" on its home first.' });
-        // Links open in a browser from every window, so only web addresses are kept.
-        if (body.links !== undefined && !(Array.isArray(body.links) && body.links.every((l: unknown) => typeof l === "string" && WEB_LINK.test(l)))) return send(res, 400, { error: "links are web addresses" });
-        let effort = this.store.updateEffort(id, { ...pick(body, ["name", "links", "archivedAt"]), ...(body.under !== undefined ? { under: typeof body.under === "string" && body.under ? body.under : undefined } : {}), ...(body.area !== undefined ? { area: !!body.area || undefined } : {}) });
-        if (body.goal && typeof body.goal === "object") {
-          const g = body.goal;
-          const status = ["active", "met", "dropped"].includes(g.status) ? g.status : undefined;
-          try {
-            const steps = Array.isArray(g.steps) ? g.steps.map((x: any) => ({ text: String(x?.text ?? ""), done: !!x?.done })) : undefined;
-            const set = this.store.setGoal(id, { text: typeof g.text === "string" ? g.text : undefined, doneWhen: typeof g.doneWhen === "string" ? g.doneWhen : undefined, status, steps }, { by: "user", why: typeof g.why === "string" ? g.why : undefined });
-            effort = set.effort;
-            if (set.decision) this.broadcast({ type: "decisions", effortId: id });
-          } catch (e: any) { return send(res, 400, { error: e.message }); }
-        }
-        if (body.archivedAt) await this.hub.parkEffort(id);
-        this.broadcast({ type: "effort", effort });
-        return send(res, 200, effort);
-      }
       // Links a URL, or names one already linked. Sessions use it too, to name a doc or thread they've read.
       case "POST efforts/:id/links": {
         const effort = this.store.effort(id);
@@ -374,59 +324,6 @@ export class Server {
       }
       // Newest first.
       case "GET efforts/:id/decisions": return send(res, 200, { decisions: this.store.decisions.of(id).reverse() });
-      case "POST efforts/:id/decisions": {
-        const effort = this.store.effort(id);
-        const text = String(body.text ?? "").trim();
-        if (!effort || !tracksGoals(effort)) return send(res, 400, { error: "That effort doesn't keep decisions" });
-        if (!text) return send(res, 400, { error: "Say what was decided" });
-        const d = this.store.decisions.add({ effortId: id, kind: "recorded", text, ...(String(body.why ?? "").trim() ? { why: String(body.why).trim() } : {}), by: "user" });
-        this.broadcast({ type: "decisions", effortId: id });
-        return send(res, 200, d);
-      }
-      // Marks a decision in an area as reaching every session there, or only its own thread.
-      case "PATCH efforts/:id/decisions": {
-        const decision = url.searchParams.get("id") ?? "";
-        if (!this.store.decisions.of(id).some((d) => d.id === decision)) return send(res, 404, { error: "no such decision" });
-        const d = this.store.decisions.setAreaWide(decision, !!body.areaWide);
-        this.broadcast({ type: "decisions", effortId: id });
-        return send(res, 200, d);
-      }
-      case "DELETE efforts/:id/decisions": {
-        const decision = url.searchParams.get("id") ?? "";
-        if (!this.store.decisions.of(id).some((d) => d.id === decision)) return send(res, 404, { error: "no such decision" });
-        this.store.decisions.drop(decision);
-        this.broadcast({ type: "decisions", effortId: id });
-        return send(res, 200, {});
-      }
-      // The worktrees archiving would remove, and why each other one stays.
-      case "GET efforts/:id/cleanup": {
-        const effort = this.store.effort(id);
-        if (!effort) return send(res, 404, { error: "no effort" });
-        return send(res, 200, { candidates: await cleanupPlan(effort.links, this.working(id), cleanupDeps(effort.dir)) });
-      }
-      case "POST efforts/:id/cleanup": {
-        const effort = this.store.effort(id);
-        if (!effort) return send(res, 404, { error: "no effort" });
-        if (!effort.archivedAt) return send(res, 400, { error: "Archive the effort before removing its worktrees" });
-        const paths = Array.isArray(body.paths) ? body.paths.map(String) : [];
-        return send(res, 200, await cleanUp(effort.links, paths, this.working(id), cleanupDeps(effort.dir)));
-      }
-      // Starts a session that drives one of the user's open PRs to merged.
-      case "POST efforts/:id/merge": {
-        const effort = this.store.effort(id);
-        const url = String(body.url ?? "");
-        if (!effort || !effort.links.includes(url) || parseLink(url)?.kind !== "pr") return send(res, 400, { error: "That PR isn't linked to this effort" });
-        const pr = await describe(url, true);
-        if (pr.error || pr.state !== "OPEN" || !pr.mine) return send(res, 400, { error: pr.error ?? (pr.state !== "OPEN" ? "That PR isn't open" : "Merge when ready is only for your own PRs") });
-        const running = effort.merging?.[url] && this.hub.summaryOf(effort.merging[url]);
-        if (running && (["running", "starting", "waiting"].includes(running.status) || watching(running.prWatch))) return send(res, 400, { error: "A session is already merging that PR" });
-        const s = await this.hub.create(id, { prompt: mergePrompt(url), agentMode: "autopilot", name: `Merge ${pr.repo?.split("/")[1]}#${pr.number}` });
-        this.broadcast({ type: "effort", effort: this.store.updateEffort(id, { merging: { ...effort.merging, [url]: s.id } }) });
-        // A session that can't start one is told to watch the PR itself.
-        const watch = await this.hub.watchPr(s.id, url).catch((e) => { console.error(`switchyard: couldn't start the PR watcher on ${url}: ${e.message}`); return undefined; });
-        return send(res, 200, { ...s, ...(watch ? { prWatch: watch } : {}) });
-      }
-      case "GET efforts/:id/commands": return send(res, 200, [...await this.hub.effortCommands(id), CLOUD_COMMAND, RESTART_COMMAND]);
       case "POST efforts/:id/sessions": {
         // A slash command typed before the session exists. Ones that don't need a session run here.
         const command = body.command && { name: String(body.command.name ?? "").replace(/^\//, ""), input: String(body.command.input ?? "").trim() };
@@ -442,16 +339,6 @@ export class Server {
         }
         if (body.cloud !== undefined && !isRepo(body.cloud)) return send(res, 400, { error: "cloud names a repository as owner/repo" });
         return send(res, 200, await this.hub.create(id, { cloud: body.cloud, prompt: body.prompt, name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined, images: images(body), agentMode, model: body.model || undefined, effort: body.effort || undefined, context: body.context || undefined, command, startedBy, startedIn: typeof body.window === "string" && body.window ? body.window : undefined }));
-      }
-      // Sends a message to the effort's lead, starting one if it has none, and returns the lead's id.
-      case "POST efforts/:id/lead": {
-        const prompt = String(body.prompt ?? "");
-        if (!prompt.trim() && !images(body)?.length) return send(res, 400, { error: "Say something to the lead" });
-        try {
-          const leadId = await this.hub.messageEffort(id, prompt, { images: images(body), agentMode: isAgentMode(body.agentMode) ? body.agentMode : undefined,
-            exclude: Array.isArray(body.exclude) ? body.exclude.map(String) : undefined, lead: typeof body.lead === "string" ? body.lead : undefined });
-          return send(res, 200, { id: leadId });
-        } catch (e: any) { return send(res, 400, { error: e.message }); }
       }
       case "GET sessions/:id/items": return send(res, 200, await this.hub.items(id, url.searchParams.get("since") ?? undefined));
       case "GET sessions/:id/made": return send(res, 200, await this.hub.made(id, url.searchParams.has("fresh")));
@@ -573,64 +460,42 @@ export class Server {
           ...(typeof body.checkBack === "boolean" ? { checkBack: body.checkBack } : {}),
           ...(typeof body.cleanUpWorktrees === "boolean" ? { cleanUpWorktrees: body.cleanUpWorktrees } : {}),
           ...(typeof body.freshContext === "boolean" ? { freshContext: body.freshContext } : {}),
+          ...(typeof body.pullUpdates === "boolean" ? { pullUpdates: body.pullUpdates } : {}),
+          ...(typeof body.notifications === "boolean" ? { notifications: body.notifications } : {}),
           ...(body.quietHours ? { quietHours: quietHoursPatch(this.store.settings().quietHours, body.quietHours) } : {}),
-          ...(typeof body.push?.on === "boolean" ? { push: { on: body.push.on } } : {}),
-          ...(isBarOrder(body.barOrder) ? { barOrder: body.barOrder } : {}),
         });
         this.onSettings?.();
         this.broadcast({ type: "settings", settings });
         return send(res, 200, settings);
       }
-      case "POST push-test": {
-        const sent = await this.testPush?.();
-        return sent ? send(res, 200, {}) : send(res, 502, { error: "Couldn't push: check the ntfy topic in the Keychain and the broker log" });
-      }
       // A shared link opened outside a Switchyard window: show it in the window it belongs to.
       case "POST open-link": {
-        const sessionId = typeof body.sessionId === "string" ? body.sessionId : undefined;
-        const effortId = sessionId
-          ? this.hub.summaryOf(sessionId)?.effortId ?? this.hub.externalSessions().find((x) => x.id === sessionId)?.effortId
-          : typeof body.effortId === "string" && this.store.effort(body.effortId) ? body.effortId : undefined;
-        if (sessionId ? !this.hub.summaryOf(sessionId) && !this.hub.externalSessions().some((x) => x.id === sessionId) : !effortId) return send(res, 404, { error: sessionId ? "Switchyard has no such session" : "Switchyard has no such effort" });
-        const shown = sessionId ? this.hub.summaryOf(sessionId) : undefined;
-        // The new UI shows Switchyard's own conversations and an effort only through its lead, so a
-        // terminal session or an effort without a lead goes to today's windows.
-        const inNext = sessionId ? !!shown : !!this.store.effort(effortId!)?.leadId;
-        const open = [...this.openWindows.keys()].filter((w) => inNext || !isNextWindow(w));
-        const target = owningWindow({ sessionId, effortId, topic: shown?.topic, startedIn: shown?.startedIn }, open, this.store.windows());
+        const shown = this.hub.summaryOf(String(body.sessionId ?? ""));
+        if (!shown) return send(res, 404, { error: this.hub.externalSessions().some((x) => x.id === body.sessionId) ? "That's a terminal session, and Switchyard only shows its own conversations" : "Switchyard has no such conversation" });
+        const target = owningWindow(shown, [...this.openWindows.keys()]);
         if (target.open) {
-          this.broadcast({ type: "show", window: target.window, effortId, sessionId });
+          this.broadcast({ type: "show", window: target.window, sessionId: shown.id });
           this.focusWindow(target.window);
-        } else {
-          const path = sessionId ? `s/${encodeURIComponent(sessionId)}` : `e/${encodeURIComponent(effortId!)}`;
-          openEdgeWindow(`http://127.0.0.1:${PORT}/${path}?window=${encodeURIComponent(target.window)}`);
-        }
+        } else openEdgeWindow(`http://127.0.0.1:${PORT}/s/${encodeURIComponent(shown.id)}?window=${encodeURIComponent(target.window)}`);
         return send(res, 200, target);
       }
       case "POST windows/:id/seen": this.store.touchWindow(id); return send(res, 200, {});
-      // A window that just gained focus: note where AeroSpace has it. A pop-out opening again goes back
-      // to the workspace it was last on; the user places topic windows.
+      // A window that just gained focus: note where AeroSpace has it, for its dot in Sketchybar. The user places windows.
       case "POST windows/:id/here": {
         const focused = await run("aerospace", ["list-windows", "--focused", "--format", "%{workspace}|%{window-id}|%{app-bundle-id}"]).then((r) => r.stdout, () => "");
         const at = focusedPlacement(focused, installedApp(EDGE_APPS_DIR, `http://127.0.0.1:${PORT}`)?.bundleId);
         if (!at) return send(res, 200, {});
         const before = this.store.windows().find((w) => w.id === id);
-        let workspace = at.workspace;
-        if (popOutOf(id) && before?.workspace && before.aerospaceId !== at.aerospaceId && before.workspace !== at.workspace) {
-          workspace = before.workspace;
-          execFile("aerospace", ["move-node-to-workspace", "--window-id", at.aerospaceId, workspace], () => execFile("aerospace", ["focus", "--window-id", at.aerospaceId], () => {}));
-        }
-        if (before?.aerospaceId !== at.aerospaceId || before?.workspace !== workspace) {
-          this.store.placeWindow(id, at.aerospaceId, workspace);
+        if (before?.aerospaceId !== at.aerospaceId || before?.workspace !== at.workspace) {
+          this.store.placeWindow(id, at.aerospaceId, at.workspace);
           this.broadcast({ type: "windows", windows: this.store.windows() });
         }
-        return send(res, 200, { workspace });
+        return send(res, 200, { workspace: at.workspace });
       }
-      // Brings the window forward, or opens it if it isn't open: a pop-out on what it's named after, a
-      // topic window in the new UI.
+      // Brings the window forward, or opens it if it isn't open.
       case "POST windows/:id/focus": {
         const opened = !this.openWindows.has(id);
-        if (opened) openEdgeWindow(`http://127.0.0.1:${PORT}/${isNextWindow(id) ? "next" : ""}?window=${encodeURIComponent(id)}`);
+        if (opened) openEdgeWindow(`http://127.0.0.1:${PORT}/?window=${encodeURIComponent(id)}`);
         else this.focusWindow(id);
         return send(res, 200, { opened });
       }
@@ -674,27 +539,6 @@ export class Server {
     return send(res, 404, { error: `no route ${route}` });
   }
 
-  /**
-   * New effort, optionally from issue or PR URLs: they name the effort (unless a name is given),
-   * become its links, and with `start` seed its first session.
-   */
-  private async createEffort(body: { name?: string; urls?: string[]; start?: boolean; agentMode?: "autopilot" | "interactive" | "plan" }) {
-    // Links open in a browser, so only web addresses are kept, as PATCH efforts/:id requires.
-    const urls = (body.urls ?? []).map((u) => u.trim()).filter((u) => WEB_LINK.test(u));
-    const infos = await Promise.all(urls.map((u) => describe(u)));
-    const name = body.name?.trim() || infos.find((i) => i.title)?.title;
-    let effort = this.store.createEffort(name);
-    if (urls.length) effort = this.store.updateEffort(effort.id, { links: urls });
-    this.broadcast({ type: "effort", effort });
-    let session;
-    if (body.start && infos.length) {
-      const parts = infos.map((i) => `${i.url}${i.title ? `: ${i.title}` : ""}${i.body ? `\n\n${i.body.slice(0, 6000)}` : ""}`);
-      const prompt = `Work on ${infos.length > 1 ? "these" : "this"}:\n\n${parts.join("\n\n---\n\n")}`;
-      session = await this.hub.create(effort.id, { prompt, agentMode: body.agentMode ?? "autopilot" });
-    }
-    return { effort, session };
-  }
-
   private async restartCommand() {
     const settling = await this.onRestart({}, "/restart");
     return { kind: "text", text: `Switchyard is restarting${settling.length ? ` once these settle: ${settling.join(", ")}` : ""}. Sessions keep running.` };
@@ -705,7 +549,8 @@ export class Server {
     if (aerospaceId) execFile("aerospace", ["focus", "--window-id", aerospaceId], () => {});
   }
 
-  private windowCount(window: string, by: number): void {
+  private windowCount(name: string, by: number): void {
+    const window = windowName(name);
     const before = this.openWindows.has(window);
     const n = (this.openWindows.get(window) ?? 0) + by;
     n > 0 ? this.openWindows.set(window, n) : this.openWindows.delete(window);
@@ -733,31 +578,11 @@ export class Server {
     ws.onClose(() => { clearInterval(ping); this.clients.delete(ws.send); if (window) this.windowCount(window, -1); });
   }
 
-  /** The Shell panel's connection: a new login shell in the session's or effort's folder, or the running one `id` names. */
-  private socketShell(req: IncomingMessage, socket: import("node:stream").Duplex, q: URLSearchParams): void {
-    let input: ((text: string) => void) | undefined;
-    const early: string[] = [];
-    const ws = accept(req, socket, (text) => (input ? input(text) : early.push(text)));
-    if (!ws) return;
-    const want = size(q.get("cols"), q.get("rows")) ?? { cols: 80, rows: 24 };
-    void bridge(ws, { id: q.get("id") ?? undefined, cwd: this.folder(q.get("session"), q.get("effort")), ...want }, (fn) => {
-      input = fn;
-      for (const text of early.splice(0)) fn(text);
-    });
-  }
-
-  /** Where a new shell starts: the session's own folder if it has one, else its effort's, else home. */
-  private folder(sessionId: string | null, effortId: string | null): string {
-    const rec = sessionId ? this.store.session(sessionId) : undefined;
-    if (rec?.cwd && existsSync(rec.cwd)) return rec.cwd;
-    return this.store.effort(rec?.effortId ?? effortId ?? "")?.dir ?? HOME;
-  }
-
   /**
    * A file from an add-on's folder, or from its files folder under files/. Everything is served with
    * a sandbox policy, so even opened on its own an add-on's page has an origin of its own and can't
    * call Switchyard's API; it reaches Switchyard only through the window showing it. Its index.html
-   * gets the theme and the helper (addon-client.js) added to its head.
+   * gets the theme, the shared add-on styles (addon.css) and the helper (addon-client.js) added to its head.
    */
   private async addonFile(res: ServerResponse, id: string, rel: string, theme: string | null): Promise<void> {
     const folder = this.addonFolders?.folder(id);
@@ -771,15 +596,15 @@ export class Server {
       return void res.end(await readFile(path));
     }
     const page = await readFile(path, "utf8");
-    const head = `<meta name="darkreader-lock"><link rel="stylesheet" href="/ui/theme.css"><script>document.documentElement.dataset.theme = ${JSON.stringify(/^[\w-]{1,30}$/.test(theme ?? "") ? theme : "night")};</script><script src="/ui/addon-client.js"></script>`;
+    const head = `<meta name="darkreader-lock"><link rel="stylesheet" href="/ui/theme.css"><link rel="stylesheet" href="/ui/addon.css"><script>document.documentElement.dataset.theme = ${JSON.stringify(/^[\w-]{1,30}$/.test(theme ?? "") ? theme : "night")};</script><script src="/ui/addon-client.js"></script>`;
     res.writeHead(200, { ...headers, "content-type": "text/html; charset=utf-8" });
     res.end(/<head[^>]*>/i.test(page) ? page.replace(/<head[^>]*>/i, (m) => m + head) : head + page);
   }
 
-  private async ui(res: ServerResponse, dir: string, rel: string): Promise<void> {
-    const path = normalize(join(dir, rel));
-    if (!path.startsWith(`${dir}/`)) return send(res, 403, { error: "bad path" });
-    if (dir === UI_DIR && rel === "theme.css") {
+  private async ui(res: ServerResponse, rel: string): Promise<void> {
+    const path = normalize(join(UI_DIR, rel));
+    if (!path.startsWith(`${UI_DIR}/`)) return send(res, 403, { error: "bad path" });
+    if (rel === "theme.css") {
       res.writeHead(200, { "content-type": TYPES[".css"], "cache-control": "no-store" });
       return void res.end(themeCss());
     }
@@ -838,6 +663,14 @@ async function video(req: IncomingMessage, res: ServerResponse, path: string): P
   createReadStream(path, { start, end }).on("error", () => res.destroy()).pipe(res);
 }
 
+/** Whether a path is one of the app's screens: the list, a conversation, an add-on, or another screen. */
+const isScreen = (parts: string[]) => !parts.length || (["s", "a"].includes(parts[0]) && parts.length === 2) || (["better", "automations", "settings"].includes(parts[0]) && parts.length === 1);
+
+function redirect(res: ServerResponse, to: string): void {
+  res.writeHead(302, { location: to, "cache-control": "no-store" });
+  res.end();
+}
+
 async function file(res: ServerResponse, path: string): Promise<void> {
   try {
     const data = await readFile(path);
@@ -867,8 +700,6 @@ export function startMode(requested: unknown, fromAgent: boolean, starterMode: A
   return isAgentMode(requested) ? requested : "autopilot";
 }
 
-const isBarOrder = (v: unknown): v is string[] =>
-  Array.isArray(v) && v.length <= 500 && v.every((id) => typeof id === "string" && id.length > 0 && id.length <= 300);
 const isAgentMode = (m: unknown): m is AgentMode => m === "interactive" || m === "plan" || m === "autopilot";
 
 const isLocal = (req: Pick<IncomingMessage, "headers">) => {
@@ -974,6 +805,3 @@ function images(body: any): Image[] {
     .map((i: any) => ({ name: String(i.name ?? "image"), mimeType: i.mimeType, data: i.data }));
 }
 
-function pick<T extends Record<string, unknown>>(obj: T, keys: string[]): Partial<T> {
-  return Object.fromEntries(Object.entries(obj).filter(([k]) => keys.includes(k))) as Partial<T>;
-}

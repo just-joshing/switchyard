@@ -5,8 +5,7 @@ import type { Duplex } from "node:stream";
 // A minimal WebSocket server for pushing events to the page. Browsers cap ordinary HTTP/1.1
 // connections at six per host, so a few windows each holding an EventSource can leave none for
 // requests; WebSockets have their own, much larger, budget. Only text frames go out. From the
-// browser, close and ping are acted on, and text frames only where the caller takes them (the
-// Shell panel's keystrokes).
+// browser, only close and ping are acted on.
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
 export interface Socket {
@@ -18,10 +17,7 @@ export interface Socket {
   onDrain(fn: () => void): void;
 }
 
-/** The longest text frame taken from the browser, which fits a large paste. */
-const MAX_TEXT = 1 << 20;
-
-export function accept(req: IncomingMessage, socket: Duplex, onText?: (text: string) => void): Socket | undefined {
+export function accept(req: IncomingMessage, socket: Duplex): Socket | undefined {
   const key = req.headers["sec-websocket-key"];
   if (typeof key !== "string" || req.headers.upgrade?.toLowerCase() !== "websocket") {
     socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
@@ -58,10 +54,9 @@ export function accept(req: IncomingMessage, socket: Duplex, onText?: (text: str
       let at = 2;
       if (len === 126) { if (pending.length < 4) return; len = pending.readUInt16BE(2); at = 4; }
       else if (len === 127) { if (pending.length < 10) return; len = Number(pending.readBigUInt64BE(2)); at = 10; }
-      // Control frames can't exceed 125 bytes. Whole text frames are taken only where the caller reads
-      // them; anything bigger than its limit is refused rather than buffered.
-      const text = opcode === 1 && !!onText && (pending[0] & 0x80) !== 0;
-      if (len > (text ? MAX_TEXT : 125)) { socket.destroy(); finish(); return; }
+      // Control frames can't exceed 125 bytes, and the page sends nothing else, so anything bigger is
+      // refused rather than buffered.
+      if (len > 125) { socket.destroy(); finish(); return; }
       const masked = (pending[1] & 128) !== 0;
       const end = at + (masked ? 4 : 0) + len;
       if (pending.length < end) return;
@@ -71,7 +66,6 @@ export function accept(req: IncomingMessage, socket: Duplex, onText?: (text: str
       pending = pending.subarray(end);
       if (opcode === 8) { frame(8, body.subarray(0, 2)); socket.end(); finish(); return; }
       if (opcode === 9) frame(10, body);
-      if (text) onText!(body.toString("utf8"));
       if (!open) return;
     }
   });

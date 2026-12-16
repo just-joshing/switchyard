@@ -1,0 +1,9 @@
+#!/bin/bash
+# A notices script: warns in Switchyard's sidebar when the startup disk is nearly full.
+set -euo pipefail
+free=$(df -k / | awk 'NR == 2 { print int($4 * 100 / $2) }')
+if [ "$free" -lt 10 ]; then
+  printf '[{"severity": "warning", "title": "Disk nearly full", "detail": "%s%% free"}]\n' "$free"
+else
+  echo '[]'
+fi

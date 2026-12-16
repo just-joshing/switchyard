@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -396,8 +396,10 @@ test("a session moved to another effort is still counted there after a restart",
   assert.equal(byEffort["mv-from"], undefined);
 });
 
-test("a window's placement comes from AeroSpace's focused window, if it's Edge or the Switchyard app", () => {
+test("a window's placement comes from AeroSpace's focused window, if it's a browser Switchyard uses or its app", () => {
   assert.deepEqual(focusedPlacement("T|5105|com.microsoft.edgemac\n"), { aerospaceId: "5105", workspace: "T" });
+  assert.deepEqual(focusedPlacement("T|5106|com.google.Chrome"), { aerospaceId: "5106", workspace: "T" });
+  assert.equal(focusedPlacement("T|5107|com.apple.Safari"), undefined);
   assert.deepEqual(focusedPlacement("A|9726|com.microsoft.edgemac.app.sy", "com.microsoft.edgemac.app.sy"), { aerospaceId: "9726", workspace: "A" });
   assert.equal(focusedPlacement("A|9726|com.microsoft.edgemac.app.sy"), undefined);
   assert.equal(focusedPlacement("S|77|com.tinyspeck.slackmacgap"), undefined);
@@ -903,7 +905,6 @@ test("footprints are read per process, and exited processes are left out", () =>
 });
 
 test("the replay cache reads only what was appended, and starts over when the file is rewritten", async () => {
-  const { appendFileSync, utimesSync } = await import("node:fs");
   const file = join(mkdtempSync(join(tmpdir(), "sy-replay-")), "events.jsonl");
   const msg = (id: string, content: string) => JSON.stringify({ type: "assistant.message", data: { messageId: id, content } }) + "\n";
   const texts = (t: { items: { text?: string }[] }) => t.items.map((i) => i.text);
@@ -940,24 +941,6 @@ test("processes are named the way a person would know them", () => {
   assert.equal(processName("/opt/homebrew/bin/copilot"), "copilot");
 });
 
-test("a transcript stops following only when you scroll up", async () => {
-  const { followAfterScroll, scrollKey } = await import("../src/ui/follow.ts");
-  // Output landed below while the jump to the bottom was in flight: still following.
-  assert.equal(followAfterScroll(true, 500, 500, 300, false), true);
-  assert.equal(followAfterScroll(true, 480, 500, 120, true), false);
-  // The thread got shorter and grew again before the scroll event: the view moved up, but not by you.
-  assert.equal(followAfterScroll(true, 480, 500, 120, false), true);
-  // Coming back down near the bottom, or a shorter thread pulling you to it, starts it again.
-  assert.equal(followAfterScroll(false, 900, 850, 30, true), true);
-  assert.equal(followAfterScroll(false, 400, 500, 0, false), true);
-  assert.equal(followAfterScroll(false, 600, 500, 300, true), false);
-  // Arrow keys scroll the thread, but not while typing an answer into a card in it.
-  const outside = { closest: () => null }, typing = { closest: () => ({}) };
-  assert.equal(scrollKey("PageUp", outside), true);
-  assert.equal(scrollKey("ArrowUp", typing), false);
-  assert.equal(scrollKey("Enter", outside), false);
-});
-
 test("a hidden canvas stays hidden when its session's list empties and refills, but one the agent reopens comes back", async () => {
   const { freshCanvases } = await import("../src/ui/canvases.ts");
   const page = { instanceId: "plan", url: "/p" };
@@ -974,85 +957,6 @@ test("a hidden canvas stays hidden when its session's list empties and refills, 
   assert.deepEqual(fresh, ["plan"]);
 });
 
-test("folded efforts are told apart by their initials", async () => {
-  const { initials } = await import("../src/ui/folded.ts");
-  assert.equal(initials("cloud-config"), "CC");
-  assert.equal(initials("switchyard"), "SW");
-  assert.equal(initials("  fix the login page"), "FT");
-  assert.equal(initials("ñandú"), "ÑA");
-  assert.equal(initials("--"), "?");
-});
-
-test("an effort folds its quiet sessions but keeps what wants you, what works and what you haven't read", async () => {
-  const { inView, nextOf, tally } = await import("../src/ui/rail.ts");
-  const at = (n: number) => `2026-12-01T10:0${n}:00Z`;
-  const s = (id: string, more: object = {}) => ({ id, status: "idle", pending: 0, lastActiveAt: at(0), ...more });
-  const sessions = [
-    s("asks", { status: "waiting", pending: 1, lastActiveAt: at(3) }),
-    s("works", { status: "running", lastActiveAt: at(5) }),
-    s("broke", { status: "failed" }),
-    s("finished", { unread: true, lastActiveAt: at(4) }),
-    s("read"),
-    s("serving", { background: ["npm run dev"] }),
-    s("parent"),
-    s("child", { parentId: "parent", status: "running" }),
-    s("open"),
-  ];
-  const { shown, folded } = inView(sessions, ["open"]);
-  assert.deepEqual([...shown].sort(), ["asks", "broke", "child", "finished", "open", "parent", "serving", "works"]);
-  assert.equal(folded, 1);
-  // An idle sub-session under a listed parent counts as folded, so the idle row can still show it.
-  assert.deepEqual(inView([s("p"), s("c", { parentId: "p" })], ["p"]).folded, 1);
-  assert.deepEqual(tally(sessions), { need: 1, failed: 1, working: 2, new: 1 });
-  // A background result counts with the unread, like the sidebar's blue tray, and only for a session that isn't quiet.
-  assert.deepEqual(tally([s("a", { resultWaiting: "done", quiet: true }), s("b", { resultWaiting: "done" })]), { need: 0, failed: 0, working: 0, new: 1 });
-
-  const busy = (x: any) => x.status === "running" || x.status === "waiting";
-  assert.equal(nextOf(sessions, busy)?.id, "works");
-  assert.equal(nextOf(sessions, busy, "works")?.id, "asks");
-  assert.equal(nextOf(sessions, busy, "child")?.id, "works");
-  assert.equal(nextOf(sessions, () => false), undefined);
-});
-
-test("a keypress maps to one shortcut, with exact modifiers, and bare keys wait while you type", async () => {
-  const { SHORTCUTS, shortcutFor, effortIndex, stepIn, sawSession } = await import("../src/ui/keys.ts");
-  const k = (key: string, code: string, mods: { meta?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean } = {}) =>
-    ({ key, code, metaKey: !!mods.meta, shiftKey: !!mods.shift, altKey: !!mods.alt, ctrlKey: !!mods.ctrl });
-  assert.equal(shortcutFor(k("j", "KeyJ", { meta: true }), true), "need");
-  assert.equal(shortcutFor(k("n", "KeyN", { meta: true }), false), "new-session");
-  // Caps lock or ⇧ changes key's case; ⌘⇧N is its own shortcut, not ⌘N.
-  assert.equal(shortcutFor(k("N", "KeyN", { meta: true, shift: true }), false), "new-effort");
-  // With ⇧ held, [ reads as {, so brackets match on the physical key.
-  assert.equal(shortcutFor(k("{", "BracketLeft", { meta: true, shift: true }), false), "prev-effort");
-  assert.equal(shortcutFor(k("]", "BracketRight", { meta: true }), false), "next-session");
-  assert.equal(shortcutFor(k("4", "Digit4", { meta: true }), false), "effort");
-  assert.equal(shortcutFor(k("'", "Quote", { meta: true }), true), "last-session");
-  assert.equal(effortIndex("Digit4"), 3);
-  // AeroSpace owns ⌥ and macOS owns ⌃ chords, so neither triggers anything here.
-  assert.equal(shortcutFor(k("j", "KeyJ", { meta: true, alt: true }), false), undefined);
-  assert.equal(shortcutFor(k("j", "KeyJ", { ctrl: true }), false), undefined);
-  assert.equal(shortcutFor(k("j", "KeyJ"), false), undefined);
-  // ? opens the list only when it wouldn't type a question mark; ⌘/ works anywhere.
-  assert.equal(shortcutFor(k("?", "Slash", { shift: true }), false), "help");
-  assert.equal(shortcutFor(k("?", "Slash", { shift: true }), true), undefined);
-  assert.equal(shortcutFor(k("/", "Slash", { meta: true }), true), "help");
-  // No two rows claim the same chord.
-  const chords = SHORTCUTS.flatMap((s) => (s.chords ?? []).map((c) => `${c.meta}-${c.shift}-${c.code ?? c.key}`));
-  assert.equal(new Set(chords).size, chords.length);
-
-  // ⌘' swaps between the last two sessions; a home page or the same session in between changes nothing.
-  let seen = sawSession({}, "a");
-  seen = sawSession(seen, "b");
-  seen = sawSession(sawSession(seen, undefined), "b");
-  assert.deepEqual(seen, { now: "b", before: "a" });
-  assert.deepEqual(sawSession(seen, "a"), { now: "a", before: "b" });
-
-  assert.equal(stepIn(3, 2, 1), 0);
-  assert.equal(stepIn(3, 0, -1), 2);
-  assert.equal(stepIn(3, -1, 1), 0);
-  assert.equal(stepIn(3, -1, -1), 2);
-});
-
 test("an add-on takes a short icon and a whole-number count, and 0 clears the count", () => {
   assert.deepEqual(addOnPatch({ icon: "🧹", count: 3, title: " NAS clutter " }), { icon: "🧹", count: 3, title: "NAS clutter" });
   assert.deepEqual(addOnPatch({ icon: "DT" }), { icon: "DT" });
@@ -1062,108 +966,15 @@ test("an add-on takes a short icon and a whole-number count, and 0 clears the co
   assert.equal(typeof addOnPatch({ count: -1 }), "string");
 });
 
-test("the icon bar: each place sits under its tab, and a badge counts what wants you", async () => {
-  const { tabFor, hasList, badge } = await import("../src/ui/rail.ts");
-  const places = { terminal: "T", automations: "A", runs: "automations", extensions: "X", addon: "@" };
-  assert.equal(tabFor("A", places), "automations");
-  assert.equal(tabFor("automations", places), "automations");
-  assert.equal(tabFor("T", places), "terminals");
-  assert.equal(tabFor("X", places), "extensions");
-  assert.equal(tabFor("scratch", places), "efforts");
-  assert.equal(tabFor(undefined, places), "efforts");
-  assert.equal(tabFor("@daily-tasks", places), "addon:daily-tasks");
-  assert.equal(hasList("extensions"), false);
-  assert.equal(hasList("addon:daily-tasks"), false);
-  assert.equal(hasList("inbox"), true);
-  assert.deepEqual(badge([undefined, "unread", "failed", undefined]), { n: 2, tone: "failed" });
-  assert.deepEqual(badge([undefined]), { n: 0, tone: undefined });
-});
-
-test("the icon bar keeps the order you arranged, and new places find a slot", async () => {
-  const { barOrder, moveTab, orderToSave } = await import("../src/ui/rail.ts");
-  const ids = (list: { id: string }[]) => list.map((t) => t.id);
-  const tabs = ["inbox", "efforts", "automations", "terminals", "extensions", "addon:cash", "addon:daily"].map((id) => ({ id }));
-  const defaults = ids(tabs);
-  assert.deepEqual(ids(barOrder(tabs, [])), defaults);
-
-  const saved = ["addon:daily", "inbox", "efforts", "automations", "terminals", "extensions", "addon:cash"];
-  assert.deepEqual(ids(barOrder(tabs, saved)), saved);
-  // A new add-on goes at the end; a fixed place the saved order doesn't know keeps its default slot.
-  assert.deepEqual(ids(barOrder([...tabs, { id: "addon:new" }], saved)), [...saved, "addon:new"]);
-  assert.deepEqual(ids(barOrder(tabs.filter((t) => t.id !== "terminals"), ["addon:daily", "inbox", "extensions"])),
-    ["addon:daily", "inbox", "efforts", "automations", "extensions", "addon:cash"]);
-  // An add-on that's gone is skipped, and a saved order naming only gone tabs is the default.
-  assert.deepEqual(ids(barOrder(tabs.filter((t) => t.id !== "addon:daily"), saved)), saved.slice(1));
-  assert.deepEqual(ids(barOrder(tabs, ["addon:gone"])), defaults);
-
-  assert.deepEqual(moveTab(["a", "b", "c", "d"], "d", "b", false), ["a", "d", "b", "c"]);
-  assert.deepEqual(moveTab(["a", "b", "c", "d"], "a", "c", true), ["b", "c", "a", "d"]);
-  assert.deepEqual(moveTab(["a", "b"], "a", "missing", true), ["a", "b"]);
-
-  // Saving keeps a gone add-on after what preceded it, so it gets its slot back when it returns.
-  assert.deepEqual(orderToSave(["inbox", "addon:off", "efforts"], ["efforts", "inbox"], ["inbox", "efforts"]), ["efforts", "inbox", "addon:off"]);
-  assert.deepEqual(orderToSave(["addon:off", "inbox", "efforts"], ["efforts", "inbox"], ["inbox", "efforts"]), ["addon:off", "efforts", "inbox"]);
-  // Moved back to the default order, nothing needs saving.
-  assert.deepEqual(orderToSave(saved, defaults, defaults), []);
-});
-
-test("the sidebar lists this window's efforts first, then other windows', then ones with no window", async () => {
-  const { railOrder } = await import("../src/ui/rail.ts");
-  const efforts = [{ id: "nas" }, { id: "pics" }, { id: "scratch", scratch: true }];
-  assert.deepEqual(railOrder(efforts).map((e) => e.id), ["scratch", "nas", "pics"]);
-});
-
-test("a row's right slot shows its most urgent want, and its left light only what it's doing", async () => {
-  const { ask, doing, firstAsk } = await import("../src/ui/rail.ts");
-  // A failed session that also has unread output still shows the failure; a question beats both.
-  assert.equal(ask({ status: "failed", unread: true }), "failed");
-  assert.equal(ask({ status: "failed", pending: 1 }), "need");
-  assert.equal(ask({ status: "idle", resultWaiting: "done", unread: true }), "result");
-  assert.equal(ask({ status: "idle", resultWaiting: "done", quiet: true, unread: true }), "unread");
-  assert.equal(ask({ status: "idle" }), undefined);
-  assert.equal(firstAsk(["unread", undefined, "result", "failed"]), "failed");
-  assert.equal(firstAsk([undefined]), undefined);
-  // Waiting on you is a want, not something it's doing, so the light rests.
-  assert.equal(doing({ status: "waiting" }), "idle");
-  assert.equal(doing({ status: "failed" }), "idle");
-  assert.equal(doing({ status: "parked" }), "parked");
-  assert.equal(doing({ status: "idle", elsewhere: 1 }), "running");
-});
-
-test("an effort keeps what you touched in the last day, what you last opened, and what it started, out of the fold", async () => {
-  const { inView } = await import("../src/ui/rail.ts");
-  const now = Date.parse("2026-12-02T12:00:00Z");
-  const hoursAgo = (h: number) => new Date(now - h * 3_600_000).toISOString();
-  const s = (id: string, more: object = {}) => ({ id, status: "idle", pending: 0, lastActiveAt: hoursAgo(48), createdAt: hoursAgo(48), ...more });
-  const sessions = [
-    s("chatted", { userAt: hoursAgo(3) }),
-    s("looked", { viewedAt: hoursAgo(20) }),
-    s("stale", { userAt: hoursAgo(30), viewedAt: hoursAgo(25) }),
-    s("scheduled", { schedules: 1 }),
-    s("last"),
-    s("spawned", { startedBy: "chatted", createdAt: hoursAgo(1) }),
-    s("old-spawn", { startedBy: "chatted" }),
-    s("child-of-stale", { parentId: "stale", createdAt: hoursAgo(1) }),
-  ];
-  const { shown, folded } = inView(sessions, [undefined, "last"], now);
-  assert.deepEqual([...shown].sort(), ["chatted", "last", "looked", "scheduled", "spawned"]);
-  assert.equal(folded, 3);
-  // A spawned session that wants you brings its creator back into view.
-  assert.ok(inView([s("stale"), s("kid", { startedBy: "stale", status: "running" })], [], now).shown.has("stale"));
-});
-
 test("a run named after a GitHub link reads as the PR's title", async () => {
   const { nameLinks } = await import("../src/broker/github.ts");
-  const { shortenLinks } = await import("../src/ui/rail.ts");
-  const pr = "https://github.com/acme/agent/pull/8812";
+  const pr = "https://github.com/acme/agent/pull/42";
   const lookup = async (url: string) => url === pr
-    ? { url, kind: "pr", repo: "acme/agent", number: 8812, title: "Retry model calls on 429" }
+    ? { url, kind: "pr", repo: "acme/agent", number: 42, title: "Retry model calls on 429" }
     : { url, kind: "pr", error: "not found" };
-  assert.equal(await nameLinks(`Merge conflicts on ${pr}`, lookup), "Merge conflicts on Retry model calls on 429 (agent#8812)");
+  assert.equal(await nameLinks(`Merge conflicts on ${pr}`, lookup), "Merge conflicts on Retry model calls on 429 (agent#42)");
   assert.equal(await nameLinks("https://github.com/o/r/pull/1", lookup), "https://github.com/o/r/pull/1");
   assert.equal(await nameLinks("Plan my day", lookup), "Plan my day");
-  assert.equal(shortenLinks(`${pr}/files`), "agent#8812");
-  assert.equal(shortenLinks("see https://github.com/o/r/issues/7)"), "see r#7)");
 });
 
 test("only Switchyard's own pages reach the API and its event stream", () => {
@@ -1247,7 +1058,7 @@ test("live pages reach another device only through their own relay links", async
 
 test("the status file is written while updates keep coming, not only once they stop", async (t) => {
   const { StatusFile } = await import("../src/broker/status.ts");
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-16T21:00:00Z") });
   let reads = 0;
   const status = new StatusFile({} as any, () => { reads++; return undefined; });
   for (let i = 0; i < 10; i++) { status.update(); t.mock.timers.tick(100); }
@@ -1266,20 +1077,14 @@ test("Sketchybar shows a background result below a failure, except from a sub-se
   assert.equal(bar([idle, { ...idle, resultWaiting: undefined, status: "running" }]), "result");
 });
 
-test("Sketchybar puts a session's dot on the workspace of the window that owns it", async () => {
+test("Sketchybar puts a conversation's dot on the workspace of the window that shows it", async () => {
   const { dotWorkspace } = await import("../src/broker/status.ts");
-  const windows = [{ id: "main", lastSeenAt: "2026-12-04T10:00:00Z", workspace: "T" }, { id: "effort-nas", lastSeenAt: "2026-12-04T09:00:00Z", workspace: "N" }, { id: "session-s2", lastSeenAt: "2026-12-04T08:00:00Z", workspace: "A" }];
-  const where = dotWorkspace(["main", "effort-nas", "session-s2"], windows);
-  assert.equal(where({ id: "s1", effortId: "nas" } as any), "N");
-  assert.equal(where({ id: "s2", effortId: "nas" } as any), "A");
-  assert.equal(where({ id: "s3", effortId: "pics" } as any), "T");
-  // A pop-out that's closed sends its sessions back to the main window; with none open, no dot.
-  assert.equal(dotWorkspace(["main"], windows)({ id: "s1", effortId: "nas" } as any), "T");
-  assert.equal(dotWorkspace([], windows)({ id: "s1", effortId: "nas" } as any), undefined);
-  // A topic window takes its topic's dots, from the main window too.
-  const topic = [...windows, { id: "topic-money", lastSeenAt: "2026-12-04T07:00:00Z", workspace: "M" }];
-  assert.equal(dotWorkspace(["main", "topic-money"], topic)({ id: "s4", effortId: "pics", topic: "Money" } as any), "M");
-  assert.equal(dotWorkspace(["main"], topic)({ id: "s4", effortId: "pics", topic: "Money" } as any), "T");
+  const windows = [{ id: "all", lastSeenAt: "2026-12-04T10:00:00Z", workspace: "T" }, { id: "topic-money", lastSeenAt: "2026-12-04T07:00:00Z", workspace: "M" }];
+  const money = { id: "s4", effortId: "pics", topic: "Money" } as any;
+  assert.equal(dotWorkspace(["all", "topic-money"], windows)(money), "M");
+  // A closed topic window sends its conversations back to the list window; with none open, no dot.
+  assert.equal(dotWorkspace(["all"], windows)(money), "T");
+  assert.equal(dotWorkspace([], windows)(money), undefined);
 });
 
 test("a canvas pick answers a waiting question card with its matching choice, or in its own words", async () => {
@@ -1650,15 +1455,6 @@ test("the page's thread applies streamed rows in place and keeps only the latest
   assert.equal(before[599].text, "");
 });
 
-test("threads not shown recently are the ones let go", async () => {
-  const { lastShown } = await import("../src/ui/thread.ts");
-  let order: string[] = [];
-  const forgot: string[] = [];
-  for (const k of ["a", "b", "c", "a", "d"]) { const r = lastShown(order, k, 3); order = r.order; forgot.push(...r.forget); }
-  assert.deepEqual(order, ["c", "a", "d"]);
-  assert.deepEqual(forgot, ["b"]);
-});
-
 test("a Choices board file that can't be read counts as no board", async () => {
   const { Choices } = await import("../src/broker/choices.ts");
   const dir = join(process.env.SWITCHYARD_STATE!, "canvases", "sbad");
@@ -1875,7 +1671,6 @@ test("a worktree goes only when its PR is done, it's clean and on its branch, an
   assert.equal(decide({ ...ok, dirty: true }), "uncommitted changes");
   assert.equal(decide({ ...ok, detached: true }), "detached HEAD, not on the PR's branch");
   assert.equal(decide({ ...ok, recoverable: false }), "has commits that aren't on GitHub");
-  assert.equal(decide({ ...ok, working: true }), "a session in this effort is still working");
 });
 
 test("the cleanup guard refuses the main clone, unlisted folders and anything near protected ones", () => {
@@ -1930,59 +1725,18 @@ test("archiving removes a clean merged worktree and its branch, and keeps dirty,
     };
     const deps = { lookupPr, src, protect: { inside: [], contain: [] } };
 
-    const found = await plan(links, false, deps);
+    const found = await plan(links, deps);
     const verdict = Object.fromEntries(found.map((c) => [c.branch, c.reason ?? c.action]));
     assert.deepEqual(verdict, { merged: "remove", dirty: "uncommitted changes", unpushed: "has commits that aren't on GitHub", squashed: "remove", open: "PR still open" });
-    assert.ok((await plan(links, false, { ...deps, protect: { inside: [root], contain: [] } })).every((c) => /protected location/.test(c.reason ?? "")));
+    assert.ok((await plan(links, { ...deps, protect: { inside: [root], contain: [] } })).every((c) => /protected location/.test(c.reason ?? "")));
 
-    const { removed, kept } = await cleanUp(links, found.map((c) => c.path), false, deps);
+    const { removed, kept } = await cleanUp(links, found.map((c) => c.path), deps);
     assert.deepEqual(removed.map((c) => c.branch).sort(), ["merged", "squashed"]);
     assert.deepEqual(kept.map((c) => c.branch).sort(), ["dirty", "open", "unpushed"]);
     assert.ok(!existsSync(wt("merged")) && !existsSync(wt("squashed")));
     assert.ok(existsSync(join(wt("dirty"), "notes.txt")) && existsSync(wt("unpushed")) && existsSync(join(clone, ".git")));
     assert.equal(git(clone, "branch", "--format=%(refname:short)", "--list", "merged", "squashed"), "");
     assert.equal(git(clone, "branch", "--format=%(refname:short)", "--list", "dirty"), "dirty");
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("archiving also finds worktrees through the effort folder's symlinks, PR or not", async () => {
-  const root = mkdtempSync(join(tmpdir(), "sy-cleanup-"));
-  try {
-    const git = (dir: string, ...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8" }).trim();
-    const src = join(root, "src"), clone = join(src, "acme", "widget"), wt = (b: string) => join(src, "worktrees", "widget", b);
-    const effortDir = join(src, "efforts", "e");
-    mkdirSync(clone, { recursive: true });
-    mkdirSync(effortDir, { recursive: true });
-    git(clone, "init", "-q", "-b", "main");
-    git(clone, "commit", "-q", "--allow-empty", "-m", "start");
-    git(clone, "remote", "add", "origin", "https://github.com/acme/widget.git");
-    git(clone, "update-ref", "refs/remotes/origin/main", "HEAD");
-    git(clone, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-    for (const [b, pushed] of [["closed", true], ["nopr", true], ["local", false], ["open", true], ["unknown", true]] as const) {
-      git(clone, "worktree", "add", "-q", wt(b), "-b", b);
-      git(wt(b), "commit", "-q", "--allow-empty", "-m", b);
-      if (pushed) git(clone, "update-ref", `refs/remotes/origin/${b}`, b);
-      symlinkSync(wt(b), join(effortDir, `widget-${b}`));
-    }
-    symlinkSync(clone, join(effortDir, "widget"));
-    const states: Record<string, string> = { closed: "CLOSED", open: "OPEN" };
-    const branchPr = async (repo: string, branch: string) => {
-      if (branch === "unknown") throw new Error("gh failed");
-      const state = states[branch];
-      return state ? { url: `https://github.com/${repo}/pull/1`, repo, number: 1, state, branch } : undefined;
-    };
-    const deps = { lookupPr: async () => undefined, branchPr, effortDir, src, protect: { inside: [effortDir], contain: [] } };
-
-    const found = await plan([], false, deps);
-    const verdict = Object.fromEntries(found.map((c) => [c.branch, c.reason ?? c.action]));
-    assert.deepEqual(verdict, { closed: "remove", nopr: "remove", local: "has commits that aren't on GitHub", open: "PR still open" });
-    assert.deepEqual(await plan([], false, { ...deps, branchPr: undefined }), []);
-
-    const { removed } = await cleanUp([], found.map((c) => c.path), false, deps);
-    assert.deepEqual(removed.map((c) => c.branch).sort(), ["closed", "nopr"]);
-    assert.ok(!existsSync(wt("closed")) && existsSync(wt("local")) && existsSync(join(clone, ".git")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -2820,12 +2574,6 @@ test("a locked todos read keeps the last list, and a retry once the lock lifts p
   }
 });
 
-test("a finished turn lists the sub-agents it waits on from the session, not from the rows loaded so far", async () => {
-  const { waitingNames } = await import("../src/ui/thread.ts");
-  assert.deepEqual(waitingNames({ subagents: [{ name: "frontend", agentId: "a1" }], waitingOnShells: ["sleep 90"] }), [{ name: "frontend", agentId: "a1" }, { name: "sleep 90" }]);
-  assert.deepEqual(waitingNames({}), []);
-});
-
 const { wakeAllowed, wakeMessage } = await import("../src/broker/transcript.ts");
 
 test("a wake names the finished work, shows as Switchyard's in the thread, and stops at three an hour", () => {
@@ -2924,7 +2672,7 @@ test("the Mac is kept awake while work runs and let go five minutes after it sto
   assert.equal(working([{ status: "idle", subagentsRunning: 0, background: ["npm test"] }]), true);
   assert.equal(working([{ status: "waiting", subagentsRunning: 1 }]), true);
 
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-16T21:00:00Z") });
   let busy = false, enabled = true, started = 0, killed = 0;
   const awake = new KeepAwake(() => busy, () => enabled, () => { started++; return Object.assign(new EventEmitter(), { kill: () => { killed++; } }) as any; });
   awake.check();
@@ -3000,16 +2748,12 @@ test("a run that can't start gives back its place under the daily limit", async 
   assert.match(s.a.view()[0].runs[0].error!, /no memory/);
 });
 
-test("a question card marks the agent's recommended choice and picks choices with keys 1 to 9", async () => {
-  const { choiceForKey, choiceLabel } = await import("../src/ui/ask.ts");
+test("a question's choices show the agent's recommended one and drop the agent's own markers", async () => {
+  const { choiceLabel } = await import("../src/ui/ask.ts");
   assert.deepEqual(choiceLabel("Postgres (Recommended)"), { label: "Postgres", recommended: true });
   assert.deepEqual(choiceLabel("Ship it (recommended) "), { label: "Ship it", recommended: true });
   assert.deepEqual(choiceLabel("(Recommended)"), { label: "(Recommended)", recommended: false });
   assert.deepEqual(choiceLabel("The recommended one"), { label: "The recommended one", recommended: false });
-  assert.equal(choiceForKey("2", 3), 1);
-  assert.equal(choiceForKey("4", 3), undefined);
-  assert.equal(choiceForKey("0", 10), undefined);
-  assert.equal(choiceForKey("a", 3), undefined);
   const { unmarked } = await import("../src/ui/ask.ts");
   assert.deepEqual(unmarked(["A: Flat card", "B: Joined frame"]), ["Flat card", "Joined frame"]);
   assert.deepEqual(unmarked(["Option A - Flat", "Option B - Joined"]), ["Flat", "Joined"]);
@@ -3021,130 +2765,24 @@ test("a question card marks the agent's recommended choice and picks choices wit
   assert.deepEqual(unmarked(["A A thing", "B Other"], ["A", "B"]), ["A thing", "Other"]);
   assert.deepEqual(unmarked(["A: Yes"], ["A"]), ["Yes"]);
   assert.deepEqual(unmarked(["A:", "B: No"]), ["A:", "B: No"]);
-  const { markVerdict } = await import("../src/ui/ask.ts");
-  assert.equal(markVerdict("<li>Verdict: Approve. Clean.</li>"), '<li>Verdict: <span class="verdict verdict-approve">Approve</span>. Clean.</li>');
-  assert.equal(markVerdict("<li><p>Verdict: <strong>Comment</strong>. Two lows.</p></li>"), '<li><p>Verdict: <span class="verdict verdict-comment">Comment</span>. Two lows.</p></li>');
-  assert.equal(markVerdict("<p>Verdict: Approve</p>"), "<p>Verdict: Approve</p>");
 });
 
-test("the timeline lists your messages and answers once a thread has six, with a one-line preview each", async () => {
-  const { prompts, previewLine, stepTick } = await import("../src/ui/timeline.ts");
-  const mine = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `u${i}`, kind: "user", text: `# Step ${i}\nmore` }));
-  assert.deepEqual(prompts([...mine(5), { id: "a", kind: "assistant", text: "hi" }]), []);
-  const six = prompts([...mine(5), { id: "r", kind: "user", text: "gone", superseded: true }, { id: "q", kind: "answer", text: "**Yes**" }]);
-  assert.deepEqual(six.map((p) => p.id), ["u0", "u1", "u2", "u3", "u4", "q"]);
-  assert.equal(six[0].preview, "Step 0");
-  assert.equal(six[5].preview, "Answered: Yes");
-  assert.equal(previewLine("\n\n- `npm test` fails"), "npm test fails");
-  assert.equal(previewLine("x".repeat(200)).length, 120);
-  assert.equal(previewLine(""), "(image)");
-  assert.deepEqual([stepTick(0, "ArrowUp", 8), stepTick(3, "ArrowDown", 8), stepTick(3, "End", 8), stepTick(3, "Home", 8), stepTick(3, "a", 8)], [0, 4, 7, 0, undefined]);
-});
-
-test("a scheduled prompt's row says which schedule sent it, without the runtime's header, and isn't a timeline tick", async () => {
-  const { prompts } = await import("../src/ui/timeline.ts");
-  const t = emptyTranscript("idle");
-  apply(t, ev("user.message", { content: "[Scheduled prompt #5]\nBuild queue check", source: "schedule-5" }));
-  const row = t.items[t.items.length - 1];
-  assert.deepEqual([row.kind, row.scheduled, row.text], ["user", 5, "Build queue check"]);
-  const mine = Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, kind: "user", text: `m${i}` }));
-  assert.equal(prompts([...mine, { id: "s", kind: "user", text: "check", scheduled: 5 }]).length, 6);
-});
-
-test("back-to-back scheduled runs fold, all but the latest, and anything from you ends a streak", async () => {
-  const { foldScheduledRuns } = await import("../src/ui/thread.ts");
-  const row = (id: string, kind: string, scheduled?: number) => ({ id, kind, ...(scheduled ? { scheduled } : {}) });
-  const shape = (out: any[]) => out.map((o) => "fold" in o ? `fold(${o.fold.map((i: any) => i.id).join(",")})` : o.id);
-  assert.deepEqual(shape(foldScheduledRuns([
-    row("ask", "assistant"),
-    row("s1", "user", 2), row("r1", "assistant"),
-    row("s2", "user", 2), row("t2", "tool"), row("r2", "assistant"),
-    row("s3", "user", 2), row("r3", "assistant"),
-  ])), ["ask", "fold(s1,r1,s2,t2,r2)", "s3", "r3"]);
-  assert.deepEqual(shape(foldScheduledRuns([
-    row("s1", "user", 2), row("r1", "assistant"),
-    row("you", "user"), row("a", "assistant"),
-    row("s2", "user", 2), row("r2", "assistant"),
-    row("s3", "user", 2), row("q", "answer"),
-  ])), ["s1", "r1", "you", "a", "fold(s2,r2)", "s3", "q"], "a lone run stays open, and a run you answered in ends at your answer");
-});
-
-test("timeline dots become lines once they'd touch, and the band covers the part of the thread on screen", async () => {
-  const { crowded, onScreen } = await import("../src/ui/timeline.ts");
-  assert.equal(crowded([0.1, 0.5, 0.9], 400), false);
-  assert.equal(crowded([0.5, 0.1, 0.52], 400), true);
-  assert.equal(onScreen(0, 600, 500), undefined);
-  assert.deepEqual(onScreen(1000, 500, 2000), { top: 0.5, height: 0.25 });
-  assert.equal(onScreen(1900, 500, 2000)!.top + onScreen(1900, 500, 2000)!.height, 1);
-});
-
-test("a peer message's sender is one short line, however long their name", async () => {
-  const { peerFrom } = await import("../src/ui/timeline.ts");
-  const id = "12345678-9abc-4def-8123-456789abcdef";
-  assert.deepEqual(peerFrom(id, "Fix website cache"), { name: "Fix website cache", short: "12345678" });
-  const prompt = "From Switchyard's check-back prompt ".repeat(5);
-  assert.deepEqual(peerFrom(id, `${prompt}\nsecond line`), { name: `${prompt.slice(0, 59)}…`, short: "12345678" });
-  assert.deepEqual([peerFrom(id, undefined).name, peerFrom(id, "  ").name], ["session", "session"]);
-});
-
-test("a long paste goes out in full at its marker, and one whose marker was edited away still goes out", async () => {
-  const { expand, isLong, newPaste, preview } = await import("../src/ui/paste.ts");
-  const log = Array.from({ length: 20 }, (_, i) => `line ${i} costs $1`).join("\n");
-  assert.equal(isLong("a\nb\nc"), false);
-  assert.equal(isLong(log), true);
-  assert.equal(isLong("x".repeat(5000)), true);
-  const first = newPaste(log, []);
-  const second = newPaste("y".repeat(3000), [first]);
-  assert.deepEqual([first.marker, second.marker], ["[paste #1, 20 lines]", "[paste #2, 3000 characters]"]);
-  assert.equal(expand(`look at ${first.marker} please`, [first]), `look at ${log} please`);
-  assert.equal(expand("look at [paste #1, 20 li please", [first, second]), `look at [paste #1, 20 li please\n\n${log}\n\n${second.text}`);
-  assert.equal(expand(first.marker, []), first.marker);
-  assert.equal(preview("\n<body>\n\n        <div class=\"dango\">\n  more"), '<body>\n<div class="dango">');
-});
-
-test("a shared link names a session or an effort, and opens in the window that owns it", async () => {
-  const { deepLink, sessionLink, owningWindow, popOutName, popOutOf } = await import("../src/ui/links.ts");
-  assert.deepEqual(deepLink("/s/abc-123"), { sessionId: "abc-123" });
-  assert.deepEqual(deepLink("/e/my%20effort/"), { effortId: "my effort" });
-  assert.equal(deepLink("/"), undefined);
-  assert.equal(deepLink("/s/a/b"), undefined);
-  assert.equal(sessionLink("http://127.0.0.1:7340", "abc"), "http://127.0.0.1:7340/s/abc");
-  const { appLink } = await import("../src/ui/links.ts");
-  const phone = { origin: "https://mac.tail1234.ts.net" };
-  assert.deepEqual(appLink("http://127.0.0.1:7340/s/abc", phone), { sessionId: "abc" });
-  assert.deepEqual(appLink("https://mac.tail1234.ts.net/e/nas", phone), { effortId: "nas" });
-  assert.equal(appLink("https://github.com/s/abc", phone), undefined);
-  assert.equal(appLink("http://127.0.0.1:7340/api/sessions/abc", phone), undefined);
-  const seen = [{ id: "2", lastSeenAt: "2026-12-01T10:00:00Z" }, { id: "3", lastSeenAt: "2026-12-01T11:00:00Z" }];
-  assert.deepEqual(owningWindow({ sessionId: "s", effortId: "e" }, ["main", "effort-e", "session-s"], seen), { window: "session-s", open: true });
-  assert.deepEqual(owningWindow({ sessionId: "s", effortId: "e" }, ["main", "effort-e"], seen), { window: "effort-e", open: true });
-  assert.deepEqual(owningWindow({ effortId: "x" }, ["main", "effort-e"], seen), { window: "main", open: true });
-  // No main window: the open one used last.
-  assert.deepEqual(owningWindow({ effortId: "x" }, ["2", "3"], seen), { window: "3", open: true });
-  assert.deepEqual(owningWindow({ effortId: "x" }, [], seen), { window: "main", open: false });
-  for (const p of [{ effortId: "nas-network" }, { sessionId: "4a98-57f5" }, { addonId: "a1" }]) assert.deepEqual(popOutOf(popOutName(p)), p);
-  assert.equal(popOutOf("main"), undefined);
-  assert.equal(popOutOf("T"), undefined);
-});
-
-test("a conversation goes to the open window showing its topic, else where it was started, else the main or list window", async () => {
-  const { owningWindow, topicWindow, windowTopic, namedWindow, isNextWindow, popOutOf } = await import("../src/ui/links.ts");
-  const seen = [{ id: "topic-money", lastSeenAt: "2026-12-16T11:00:00Z" }];
-  const nas = { sessionId: "s", effortId: "e", topic: "NAS", startedIn: "topic-money" };
+test("a conversation goes to the open window showing its topic, else where it was started, else the list window", async () => {
+  const { owningWindow, topicWindow, windowTopic, namedWindow, windowName } = await import("../src/ui/links.ts");
+  const nas = { topic: "NAS", startedIn: "topic-money" };
   assert.equal(topicWindow("Home Server!"), "topic-home-server");
   assert.equal(windowTopic(topicWindow("NAS")), "nas");
-  assert.deepEqual(owningWindow(nas, ["main", "all", "topic-money", "topic-nas"], seen), { window: "topic-nas", open: true });
-  assert.deepEqual(owningWindow(nas, ["main", "all", "topic-money"], seen), { window: "topic-money", open: true });
-  assert.deepEqual(owningWindow(nas, ["main", "all"], seen), { window: "main", open: true });
-  assert.deepEqual(owningWindow(nas, ["all", "topic-pics"], seen), { window: "all", open: true });
-  // An explicit pop-out still wins, so today's windows behave as before.
-  assert.deepEqual(owningWindow(nas, ["effort-e", "topic-nas"], seen), { window: "effort-e", open: true });
+  assert.deepEqual(owningWindow(nas, ["all", "topic-money", "topic-nas"]), { window: "topic-nas", open: true });
+  assert.deepEqual(owningWindow(nas, ["all", "topic-money"]), { window: "topic-money", open: true });
+  assert.deepEqual(owningWindow(nas, ["all", "topic-pics"]), { window: "all", open: true });
   // With only topic windows open, the first one opened shows the rest (listWindow), so it takes them.
-  assert.deepEqual(owningWindow({ ...nas, topic: undefined, startedIn: undefined }, ["topic-pics", "topic-money"], seen), { window: "topic-pics", open: true });
-  // `switchyard open NAS` and `switchyard open topic-nas` reach the same window; window names stay as they are.
+  assert.deepEqual(owningWindow({}, ["topic-pics", "topic-money"]), { window: "topic-pics", open: true });
+  assert.deepEqual(owningWindow(nas, []), { window: "all", open: false });
+  // `switchyard open NAS` and `switchyard open topic-nas` reach the same window, and "main" is the list window.
   assert.equal(namedWindow("NAS"), "topic-nas");
-  for (const w of ["topic-nas", "main", "all", "effort-e"]) assert.equal(namedWindow(w), w);
-  assert.deepEqual(["main", "all", "topic-nas", "effort-e"].map((w) => [isNextWindow(w), !!popOutOf(w)]), [[false, false], [true, false], [true, false], [false, true]], "only a pop-out goes back to its workspace; the user places topic windows");
+  assert.deepEqual(["topic-nas", "all", "main"].map(namedWindow), ["topic-nas", "all", "all"]);
+  // Any name that isn't a topic window's, from before topics or made up, opens the list window.
+  assert.deepEqual(["topic-nas", "all", "main", "effort-nas", "session-s1", "addon-today", "shot", "T"].map(windowName), ["topic-nas", "all", "all", "all", "all", "all", "all", "all"]);
 });
 
 // A runtime host relay with brokers that record what reaches them, for the tests below.
@@ -3282,38 +2920,32 @@ test("a session answers questions only from sessions it created, with a choice o
   assert.match(whichAsk([ask], "nope") as string, /no such question/);
 });
 
-test("the effort home sorts links and sessions into Needs you, Working, Open and Done", async () => {
-  const { linkLane, sessionLane } = await import("../src/ui/board.ts");
-  const { nextStep, mergePrompt } = await import("../src/broker/github.ts");
-  const pr = (o: object) => ({ kind: "pr" as const, url: "u", state: "OPEN", ...o });
-  const lane = (o: object, merging?: any) => linkLane({ ...pr(o), ...nextStep(pr(o)) }, merging);
-  assert.equal(lane({ checks: "failing" }), "needs");
-  assert.equal(lane({ review: "APPROVED", mergeable: "CLEAN", checks: "passing" }), "needs");
-  assert.equal(lane({ checks: "pending" }), "working");
-  assert.equal(lane({ checks: "passing" }), "open", "waiting for someone else's review");
-  assert.equal(lane({ state: "MERGED" }), "done");
-  assert.equal(lane({ checks: "passing" }, { status: "running", pending: 0 }), "working", "a Merge when ready session is working on it");
-  assert.equal(lane({ checks: "passing" }, { status: "waiting", pending: 1 }), "needs");
-  assert.equal(lane({ checks: "passing" }, { status: "idle", pending: 0, live: true }), "open");
-  assert.equal(sessionLane({ status: "idle", pending: 0, resultWaiting: "x" }), "needs");
-  assert.equal(sessionLane({ status: "idle", pending: 0, resultWaiting: "x", quiet: true, unread: true }), "open");
-  assert.equal(sessionLane({ status: "failed", pending: 0 }), "needs");
-  assert.equal(sessionLane({ status: "parked", pending: 0 }), "done");
-  assert.match(mergePrompt("https://github.com/o/r/pull/1"), /^Drive https:\/\/github\.com\/o\/r\/pull\/1 to merged, using the `ship-pr` skill\..*never request a review from a person.*only it\./s);
+test("close_session closes a session the caller created or adopted, or one below those, and nothing else", async () => {
+  const { closeTarget } = await import("../src/broker/leads.ts");
+  const sessions = [
+    { id: "lead", title: "Lead" },
+    { id: "kid", title: "Fix gear", parentId: "lead" },
+    { id: "grandkid", title: "Helper", parentId: "kid" },
+    { id: "adopted", title: "Old work", startedBy: "gone", adoptedBy: "lead" },
+    { id: "other", title: "Someone else's" },
+    { id: "twin1", title: "Twin", parentId: "lead" },
+    { id: "twin2", title: "Twin", parentId: "lead" },
+  ];
+  const id = (r: { id: string } | string) => (typeof r === "string" ? r : r.id);
+  assert.equal(id(closeTarget(sessions, "lead", "kid")), "kid");
+  assert.equal(id(closeTarget(sessions, "lead", "grandkid")), "grandkid");
+  assert.equal(id(closeTarget(sessions, "lead", "adopted")), "adopted");
+  assert.equal(id(closeTarget(sessions, "lead", "Old work")), "adopted", "by exact name");
+  assert.match(closeTarget(sessions, "lead", "other") as string, /only close sessions you created or adopted/);
+  assert.match(closeTarget(sessions, "kid", "lead") as string, /only close/, "not an ancestor");
+  assert.match(closeTarget(sessions, "lead", "lead") as string, /only close/, "not itself");
+  assert.match(closeTarget(sessions, "lead", "Twin") as string, /2 of your sessions/);
+  assert.match(closeTarget(sessions, "lead", "nope") as string, /No session/);
 });
 
-test("Merge when ready leaves watching the PR to Copilot's PR watcher and shows its state on the PR's row", async () => {
-  const { linkLane, watchLabel } = await import("../src/ui/board.ts");
-  const { mergePrompt, watching, watchNote } = await import("../src/broker/github.ts");
+test("Merge when ready leaves watching the PR to Copilot's PR watcher", async () => {
+  const { watching, watchNote } = await import("../src/broker/github.ts");
   const url = "https://github.com/o/r/pull/1";
-  assert.match(mergePrompt(url), /don't poll the PR.*start a watcher of your own/s);
-  const idle = { status: "idle", pending: 0, live: true };
-  assert.equal(linkLane({ next: "waiting for review" }, { ...idle, prWatch: { state: "observing" } }), "working", "idle between the watcher's wake-ups");
-  assert.equal(linkLane({ next: "waiting for review" }, { ...idle, prWatch: { state: "blocked" } }), "open");
-  assert.equal(watchLabel({ state: "observing" }), "watching");
-  assert.equal(watchLabel({ state: "actionPending" }), "acting");
-  assert.equal(watchLabel({ state: "blocked", blockedReason: "Pull request was closed." }), "blocked: Pull request was closed");
-  assert.equal(watchLabel({ state: "stopped" }), undefined);
   assert.ok(watching({ url, goal: "green", state: "actionPending" }));
   assert.ok(!watching({ url, goal: "green", state: "blocked" }));
   const w = (state: string, blockedReason?: string) => ({ url, goal: "green" as const, state, blockedReason });
@@ -3459,18 +3091,6 @@ test("quiet-hours settings take only valid times and switches", async () => {
   assert.deepEqual(quietHoursPatch(q, { start: "24:00", end: "8:30", on: "no" }), q);
 });
 
-test("during quiet hours only a failure, or a question from a session you just messaged, notifies", async () => {
-  const { breaksQuiet } = await import("../src/broker/quiet-hours.ts");
-  const now = Date.parse("2026-12-01T20:00:00Z");
-  const ago = (min: number) => new Date(now - min * 60_000).toISOString();
-  assert.equal(breaksQuiet("failed", undefined, now), true);
-  assert.equal(breaksQuiet("waiting", ago(9), now), true);
-  assert.equal(breaksQuiet("waiting", ago(11), now), false);
-  assert.equal(breaksQuiet("waiting", undefined, now), false);
-  assert.equal(breaksQuiet("done", ago(1), now), false);
-  assert.equal(breaksQuiet("result", ago(1), now), false);
-});
-
 test("Sketchybar shows nothing waiting during quiet hours, except in a session you just messaged", async () => {
   const { rollup } = await import("../src/broker/status.ts");
   const home = () => "3";
@@ -3480,31 +3100,6 @@ test("Sketchybar shows nothing waiting during quiet hours, except in a session y
   assert.equal(rollup([{ ...asking, userAt: new Date(now - 60_000).toISOString() }], home, true, now)["3"].waiting, 1);
   assert.equal(rollup([{ ...asking, status: "failed", pending: 0 }], home, true, now)["3"].failed, 1);
   assert.equal(rollup([asking], home, false, now)["3"].waiting, 1);
-});
-
-test("notifications held during quiet hours come back as one summary when they end", async () => {
-  const { Hub } = await import("../src/broker/hub.ts");
-  const sent: any[] = [];
-  const store = { updateSession: () => {}, efforts: () => [], session: () => undefined } as any;
-  const hub = new Hub(store, new ResourceMonitor(() => {}), {} as any, (m) => { sent.push(m); });
-  let quiet = true;
-  hub.quietHours = () => quiet;
-  const h = hub as any;
-  const entry = (id: string, extra = {}) => h.entry({ id, effortId: "e", title: id, model: "m", createdAt: "", lastActiveAt: "", ...extra });
-  const done = entry("finished"), asks = entry("asks"), talking = entry("talking", { userAt: new Date().toISOString() }), broke = entry("broke");
-  h.alert(done, "done");
-  asks.pending.set("r1", {});
-  h.alert(asks, "waiting", "Which one?");
-  h.alert(talking, "waiting", "Which one?");
-  h.alert(broke, "failed");
-  assert.deepEqual(sent.map((m) => [m.id, m.kind, m.silent]), [["talking", "waiting", true], ["broke", "failed", true]]);
-
-  sent.length = 0;
-  quiet = false;
-  hub.quietHoursEnded();
-  assert.deepEqual(sent.map((m) => [m.kind, m.title, m.text]), [["summary", "2 sessions need you", "finished\nasks"]]);
-  h.alert(done, "done");
-  assert.equal(sent.at(-1).silent, undefined);
 });
 
 test("closing a cloud session takes it out of the list before its sandbox is deleted, and a failed delete retries", async () => {
@@ -3555,21 +3150,6 @@ test("an agent can't pick the mode of a session it starts; the composer can", ()
   assert.equal(startMode("plan", false, undefined), "plan");
   assert.equal(startMode(undefined, false, undefined), "autopilot");
   assert.equal(startMode("bogus", false, undefined), "autopilot");
-});
-
-test("a bare PR or issue link is looked up by its address, and a link with its own words isn't", async () => {
-  const { bareRef, refState } = await import("../src/ui/refs.ts");
-  const pr = "https://github.com/acme/app/pull/481187";
-  assert.equal(bareRef(pr, pr), pr);
-  assert.equal(bareRef(`${pr}/`, ` ${pr}/ `), pr);
-  assert.equal(bareRef("https://github.com/o/r/issues/7", "https://github.com/o/r/issues/7"), "https://github.com/o/r/issues/7");
-  assert.equal(bareRef(pr, "the review PR"), undefined);
-  assert.equal(bareRef(`${pr}#discussion_r1`, `${pr}#discussion_r1`), undefined);
-  assert.equal(bareRef(`${pr}/files`, `${pr}/files`), undefined);
-  assert.equal(refState({ kind: "pr", state: "OPEN", draft: true }), "draft");
-  assert.equal(refState({ kind: "pr", state: "MERGED" }), "merged");
-  assert.equal(refState({ kind: "pr", state: "CLOSED" }), "closed");
-  assert.equal(refState({ kind: "issue", state: "CLOSED" }), "done");
 });
 
 test("refs reads every link's title in one call and keeps the ones GitHub answered", async () => {
@@ -3728,16 +3308,12 @@ test("Slack threads and Notebook docs in a message are kept; other links aren't"
   assert.deepEqual(sharedDocs("nothing here"), []);
 });
 
-test("the effort home names docs and threads by where they live", async () => {
-  const { docLabel, isWorkItem, parseDocInput } = await import("../src/ui/docs.ts");
+test("docs and threads are named by where they live", async () => {
+  const { docLabel } = await import("../src/ui/docs.ts");
   assert.deepEqual(docLabel("https://acme.slack.com/archives/C0123/p1765300000123456"), { site: "Slack", title: "Slack thread" });
   assert.deepEqual(docLabel("https://acme.slack.com/archives/C0123"), { site: "Slack", title: "Slack channel" });
   assert.deepEqual(docLabel("https://github.com/acme/notebooks/team/569"), { site: "Notebook", title: "Notebook 569" });
   assert.equal(docLabel("https://www.example.com/a").site, "example.com");
-  assert.ok(isWorkItem("https://github.com/o/r/issues/2"));
-  assert.ok(!isWorkItem("https://github.com/acme/notebooks/team/569"));
-  assert.deepEqual(parseDocInput("https://a.slack.com/archives/C1/p1 Ranking  thread"), { urls: ["https://a.slack.com/archives/C1/p1"], title: "Ranking thread" });
-  assert.deepEqual(parseDocInput("https://x.com/1 https://x.com/2 both"), { urls: ["https://x.com/1", "https://x.com/2"] });
 });
 
 test("a session hears only what changed in its effort while it wasn't the one changing it", () => {
@@ -3760,8 +3336,7 @@ test("decisions survive a restart, and a dropped one stays dropped", () => {
   const kept = log.add({ effortId: "a", kind: "recorded", text: "Use the cloud", by: "user" });
   const wrong = log.add({ effortId: "a", kind: "answer", text: "Yes", question: "Merge?", by: "user" });
   log.add({ effortId: "b", kind: "recorded", text: "Elsewhere", by: "agent" });
-  assert.equal(log.drop(wrong.id), "a");
-  assert.equal(log.drop("missing"), undefined);
+  appendFileSync(file, `${JSON.stringify({ drop: wrong.id, at: "2026-12-01T00:00:00Z" })}\n`);
   const again = new Decisions(file);
   assert.deepEqual(again.of("a").map((d) => d.id), [kept.id]);
   assert.equal(again.of("b").length, 1);
@@ -3803,11 +3378,11 @@ test("in an area a session sees its own thread's decisions and area-wide ones, n
   assert.equal(decisionsFor({ id: "ship-it" }, ds, thread).length, ds.length);
 });
 
-test("an area's note asks for no goal and moves bounded work into a goal of its own", () => {
+test("a note for an effort with many unrelated conversations asks for no goal and moves bounded work into a goal of its own", () => {
   const area = { id: "nas", name: "NAS", area: true, goal: goalEffort.goal };
   const note = effortNote(area, [decision(1)])!;
   assert.doesNotMatch(note, /set_goal|Goal: Ship/);
-  assert.match(note, /is an area/);
+  assert.match(note, /holds many unrelated conversations, so it has no goal/);
   assert.match(note, /file_session's newGoal, without asking/);
   assert.match(note, /Decisions for this session/);
   assert.match(note, /record_decision, with areaWide/);
@@ -3817,16 +3392,13 @@ test("an area's note asks for no goal and moves bounded work into a goal of its 
   assert.equal(changesNote(moved, [], "2026-12-02T00:00:00.000Z", "me"), undefined);
 });
 
-test("marking a decision area-wide is appended to the log and survives a restart", () => {
+test("a line marking a decision area-wide, or not, applies when the log is read", () => {
   const file = join(mkdtempSync(join(tmpdir(), "sy-decisions-")), "decisions.jsonl");
-  const log = new Decisions(file);
-  const d = log.add({ effortId: "nas", kind: "answer", text: "Yes", sessionId: "s1", by: "user" });
-  const before = readFileSync(file, "utf8");
-  assert.equal(log.setAreaWide(d.id, true)!.areaWide, true);
-  assert.equal(log.setAreaWide("missing", true), undefined);
-  assert.ok(readFileSync(file, "utf8").startsWith(before));
+  const d = new Decisions(file).add({ effortId: "nas", kind: "answer", text: "Yes", sessionId: "s1", by: "user" });
+  const mark = (value: boolean) => appendFileSync(file, `${JSON.stringify({ areaWide: d.id, value, at: "2026-12-01T00:00:00Z" })}\n`);
+  mark(true);
   assert.equal(new Decisions(file).of("nas")[0].areaWide, true);
-  log.setAreaWide(d.id, false);
+  mark(false);
   assert.equal(new Decisions(file).of("nas")[0].areaWide, undefined);
 });
 
@@ -3834,8 +3406,7 @@ test("a session's own decisions follow it out of an area, area-wide ones stay, a
   const file = join(mkdtempSync(join(tmpdir(), "sy-decisions-")), "decisions.jsonl");
   const log = new Decisions(file);
   const own = log.add({ effortId: "nas", kind: "answer", text: "Build it", sessionId: "s1", by: "user" });
-  const wide = log.add({ effortId: "nas", kind: "answer", text: "Never open a port", sessionId: "s1", by: "user" });
-  log.setAreaWide(wide.id, true);
+  log.add({ effortId: "nas", kind: "answer", text: "Never open a port", sessionId: "s1", by: "user", areaWide: true });
   log.add({ effortId: "nas", kind: "answer", text: "Unmonitor", sessionId: "s2", by: "user" });
   const before = readFileSync(file, "utf8");
   assert.equal(log.follow("s1", "switchyard"), 1);
@@ -3959,27 +3530,13 @@ test("a question's default applies at its deadline only when it names a real cho
 });
 
 test("held schedules read as the check they are", async () => {
-  const { heldSchedules, questionsTitle } = await import("../src/broker/questions.ts");
+  const { heldSchedules } = await import("../src/broker/questions.ts");
   const next = "2026-12-10T02:00:00.000Z";
   assert.deepEqual(heldSchedules([
     { id: 5, intervalMs: 3_600_000, recurring: true, nextRunAt: next, prompt: "", displayPrompt: "" },
     { id: 6, intervalMs: 7_200_000, recurring: true, nextRunAt: next, prompt: "", displayPrompt: "" },
     { id: 7, recurring: false, nextRunAt: next, prompt: "", displayPrompt: "" },
   ] as any).map((h) => h.name), ["hourly check", "2-hourly check", "one-off check"]);
-  assert.equal(questionsTitle(1), "1 question waiting");
-  assert.equal(questionsTitle(3), "3 questions waiting");
-});
-
-test("the morning clock fires once a day after quiet hours end, not on the day the broker starts late", async () => {
-  const { MorningClock, DEFAULT_QUIET_HOURS } = await import("../src/broker/quiet-hours.ts");
-  let now = new Date(2026, 11, 14, 9, 0);
-  const clock = new MorningClock(() => DEFAULT_QUIET_HOURS, () => now);
-  assert.equal(clock.check(), false);
-  now = new Date(2026, 11, 15, 8, 29);
-  assert.equal(clock.check(), false);
-  now = new Date(2026, 11, 15, 8, 30);
-  assert.equal(clock.check(), true);
-  assert.equal(clock.check(), false);
 });
 
 test("a watch wakes its session on a change, a new failure or its until match, and stays quiet otherwise", async () => {
@@ -4032,7 +3589,7 @@ test("watches run their command, keep the status line, and only call the session
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a new session's filing note lists active goals, areas and open sessions it might repeat", () => {
+test("a new session's filing note lists active goals and open sessions it might repeat, and no areas", () => {
   const efforts = [
     { id: "scratch", name: "Scratch", scratch: true },
     { id: "automations", name: "Automation runs" },
@@ -4043,17 +3600,36 @@ test("a new session's filing note lists active goals, areas and open sessions it
   ];
   const note = filingNote({ id: "scratch", name: "Scratch" }, efforts, [{ id: "s9", title: "Fix album covers", effort: "Media", lastActiveAt: "2026-12-14T10:00:00Z" }]);
   assert.match(note, /call file_session once, without asking/);
-  assert.match(note, /- Finish the move \(id move\) in NAS: Move everything/);
-  assert.match(note, /- NAS \(id nas\)/);
+  assert.match(note, /- Finish the move \(id move\): Move everything/);
   assert.match(note, /continueIn/);
   assert.match(note, /- Fix album covers \(id s9\) in Media, last active 2026-12-14/);
-  assert.doesNotMatch(note, /Old goal|Archived|Automation runs|id scratch\)/);
+  assert.doesNotMatch(note, /Old goal|Archived|Automation runs|id scratch\)|id nas\)|area/i);
 });
 
-test("goals filed under an area sit right after it in the sidebar", async () => {
-  const { nestUnder } = await import("../src/ui/rail.ts");
-  const efforts = [{ id: "a" }, { id: "g1", under: "nas" }, { id: "nas" }, { id: "g2", under: "nas" }, { id: "lost", under: "missing" }];
-  assert.deepEqual(nestUnder(efforts).map((e) => e.id), ["a", "nas", "g1", "g2", "lost"]);
+test("a new install gets the newcomer defaults, and an older one keeps the defaults it ran on", async () => {
+  const { Store } = await import("../src/broker/store.ts");
+  const file = join(process.env.SWITCHYARD_STATE!, "state.json");
+  rmSync(file, { force: true });
+  const fresh = new Store();
+  assert.equal(fresh.settings().pullUpdates, false);
+  fresh.flush();
+  assert.equal(new Store().settings().pullUpdates, false);
+
+  assert.equal(fresh.settings().checkBack, false);
+  assert.equal(fresh.settings().cleanUpWorktrees, false);
+  assert.equal(fresh.settings().quietHours.on, false);
+  assert.equal(fresh.settings().notifications, false);
+
+  writeFileSync(file, JSON.stringify({ efforts: [], sessions: [], windows: [], settings: { keepAwake: false, cleanUpWorktrees: false } }));
+  const older = new Store();
+  assert.equal(older.settings().pullUpdates, true);
+  assert.equal(older.settings().keepAwake, false);
+  assert.equal(older.settings().cleanUpWorktrees, false, "a setting it changed stays changed");
+  assert.equal(older.settings().checkBack, true);
+  assert.equal(older.settings().quietHours.on, true);
+  older.updateSettings({ checkBack: false });
+  older.flush();
+  assert.equal(new Store().settings().checkBack, false, "filled in once, not on every start");
 });
 
 test("checking off a goal's steps is progress, not a decision", async () => {
@@ -4098,7 +3674,7 @@ test("a session that finished tells its creator its whole reply, and a lead to p
 
 test("a lead is told to run independent goal steps in parallel", async () => {
   const { leadNote } = await import("../src/broker/leads.ts");
-  assert.match(leadNote("Redesign"), /Run the goal's independent steps in parallel, one worker each once mem-wait passes, not one at a time/);
+  assert.match(leadNote("Redesign"), /Run the goal's independent steps in parallel, one worker each, not one at a time/);
 });
 
 test("a passed-on question names the worker's canvases, and its copy tells the lead why it closed", async () => {
@@ -4237,9 +3813,8 @@ test("an effort with a lead is listed with it in the filing note, which says to 
   ];
   const note = filingNote({ id: "scratch", name: "Scratch" }, efforts, [], { move: "lead-1" });
   assert.match(note, /- Finish the move \(id move\), lead lead-1: Move everything/);
-  assert.match(note, /- NAS \(id nas\)$/m);
   assert.match(note, /`continueIn` the lead's id/);
-  assert.match(note, /If it has no lead, `to` that effort's id: this session becomes its lead/);
+  assert.match(note, /If it has no lead, `to` that goal's id: this session becomes its lead/);
 });
 
 test("a worker's question waits for its lead; other requests, and a lead that's gone, go to the user", async () => {
@@ -4308,7 +3883,7 @@ test("a session reattached mid-turn stops showing as running once the runtime is
   let processing = false;
   let asked = 0;
   l.session = { rpc: { metadata: { isProcessing: async () => { asked++; return { processing }; } }, tasks: { list: async () => ({ tasks: [] }) } } };
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-16T21:00:00Z") });
   const settle = () => new Promise((r) => setImmediate(r));
 
   // A real pause: the next turn starts well within the check, so the runtime isn't asked.
@@ -4470,19 +4045,69 @@ test("saysWaiting: a reply that ends waiting on something, not one that reports 
   assert.ok(saysWaiting("I'll merge once the checks pass."));
   assert.ok(!saysWaiting("Step 4 landed on main as 1ceb2ea. Tests pass."));
   assert.ok(!saysWaiting(undefined));
+  // A finished report whose Next line hands off isn't waiting, whatever its body says.
+  assert.ok(!saysWaiting("Step 9 is on main and the live broker is running it.\n\nNext: you tick step 9. Step 11 waits on step 10's migration PR."));
+  assert.ok(!saysWaiting("**Not verified**\n- A broker restart while a handover is in progress.\n\nNext: the lead ticks this off or hands me the next step."));
+  assert.ok(saysWaiting("Fixes pushed.\n\nNext: I land once the review comes back."));
 });
 
-test("switching to Waiting on you opens the oldest question, unless the session on screen asks too", async () => {
-  const { inboxOpens } = await import("../src/ui/rail.ts");
-  const sessions = [
-    { id: "late", questions: [{ ts: "2026-12-15T10:05:00Z" }] },
-    { id: "quiet" },
-    { id: "early", questions: [{ ts: "2026-12-15T10:09:00Z" }, { ts: "2026-12-15T10:01:00Z" }] },
-  ];
-  assert.equal(inboxOpens(sessions, "quiet")?.id, "early");
-  assert.equal(inboxOpens(sessions)?.id, "early");
-  assert.equal(inboxOpens(sessions, "late"), undefined);
-  assert.equal(inboxOpens([{ id: "quiet" }], "quiet"), undefined);
+test("a background sub-agent that ends after its session's turn wakes the session, first turn or write_agent follow-up", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-16T21:00:00Z") });
+  const recs: Record<string, any> = {
+    lead: { id: "lead", effortId: "e", title: "Lead", createdAt: "", lastActiveAt: "" },
+    worker: { id: "worker", effortId: "e", title: "Step 11", startedBy: "lead", createdAt: "", lastActiveAt: "" },
+  };
+  const { h, sent, live } = await reportHub(recs);
+  live("lead", "idle");
+  const w = live("worker", "running");
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  const idleTurn = (text: string) => {
+    for (const e of [ev("assistant.turn_start"), ev("assistant.message", { messageId: `m-${text}`, content: text }), ev("assistant.turn_end"), ev("session.idle")]) h.onEvent(w, e);
+    w.t.status = "idle";
+  };
+  h.onEvent(w, ev("assistant.turn_start"));
+  h.onEvent(w, ev("subagent.started", { toolCallId: "c1", agentName: "code-review", agentDisplayName: "step11-review" }, { agentId: "a1" }));
+  idleTurn("The code review is still running. I'll carry on when it reports.");
+  t.mock.timers.tick(1);
+  await flush();
+  assert.doesNotMatch(sent.lead?.at(-1) ?? "", /nothing is set to wake it/, "a running sub-agent counts as something that wakes it");
+
+  h.onEvent(w, ev("subagent.completed", { toolCallId: "c1", agentName: "code-review", agentDisplayName: "step11-review" }, { agentId: "a1" }));
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(sent.worker?.length, 1);
+  assert.match(sent.worker[0], /^Background work finished: the sub-agent "step11-review" \(agent_id a1\).*read_agent/);
+
+  // The wake starts a turn that sends the same reviewer a second pass with write_agent, then ends.
+  h.onEvent(w, ev("user.message", { content: sent.worker[0], source: "system" }));
+  idleTurn("The second review pass is running. I'll land once it comes back clean.");
+  for (const e of [ev("user.message", { content: "Check the fixes" }), ev("assistant.message", { messageId: "s1", content: "", toolRequests: [{ name: "bash" }] }), ev("assistant.turn_end"), ev("assistant.message", { messageId: "s2", content: "Two low-severity bugs." }), ev("assistant.turn_end")]) h.onEvent(w, { ...e, agentId: "a1" });
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(sent.worker.length, 2, "the follow-up's end wakes it too");
+});
+
+test("a sub-agent that ends while its session's turn runs, or just before it ends, doesn't wake it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-12-16T21:00:00Z") });
+  const recs: Record<string, any> = { worker: { id: "worker", effortId: "e", title: "W", createdAt: "", lastActiveAt: "" } };
+  const { h, sent, live } = await reportHub(recs);
+  const w = live("worker", "running");
+  const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  h.onEvent(w, ev("assistant.turn_start"));
+  h.onEvent(w, ev("subagent.started", { toolCallId: "c1", agentName: "code-review" }, { agentId: "a1" }));
+  h.onEvent(w, ev("subagent.completed", { toolCallId: "c1", agentName: "code-review" }, { agentId: "a1" }));
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(sent.worker, undefined, "mid-turn, the runtime hands it the result");
+
+  h.onEvent(w, ev("subagent.started", { toolCallId: "c2", agentName: "code-review" }, { agentId: "a2" }));
+  h.onEvent(w, ev("subagent.completed", { toolCallId: "c2", agentName: "code-review" }, { agentId: "a2" }));
+  t.mock.timers.tick(1_000);
+  for (const e of [ev("assistant.turn_end"), ev("session.idle")]) h.onEvent(w, e);
+  w.t.status = "idle";
+  t.mock.timers.tick(4_000);
+  await flush();
+  assert.equal(sent.worker, undefined, "a turn that ended after the sub-agent saw it end");
 });
 
 test("themes: Night yard first, then the built-ins, then yours, which replace a built-in of the same name", async () => {
@@ -4521,8 +4146,8 @@ test("themes: each built-in names itself and sets every colour Night yard sets",
 
 test("app styles take every colour from the theme", () => {
   const ui = join(import.meta.dirname, "../src/ui");
-  const sheets = [join(ui, "theme.css"), ...readdirSync(join(ui, "styles")).map((n) => join(ui, "styles", n))].map((p) => [p, readFileSync(p, "utf8")]);
-  for (const name of ["page.html", "choices.html", "index.html"]) {
+  const sheets = [join(ui, "theme.css"), join(ui, "canvas.css"), join(ui, "style.css"), join(ui, "addon.css")].map((p) => [p, readFileSync(p, "utf8")]);
+  for (const name of ["page.html", "choices.html"]) {
     const page = readFileSync(join(ui, name), "utf8");
     sheets.push(...[...page.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => [name, m[1]]));
   }
@@ -4531,7 +4156,6 @@ test("app styles take every colour from the theme", () => {
     [/iframe$/, "background"], // a local page expects a white page behind it
     [/video$/, "background"],
     [/\.viewer$/, "background"], // the image viewer dims everything to near black
-    [/\.rail\.peek$/, "box-shadow"],
   ] as const;
   const raw = /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?)\(/i;
   const found: string[] = [];
@@ -4611,7 +4235,7 @@ test("a tool's error reaches the model as a failed result carrying its message",
 });
 
 test("the new UI's list rolls workers into their conversation and sorts by what wants the user", async () => {
-  const { rows } = await import("../src/next/list.ts");
+  const { rows } = await import("../src/ui/list.ts");
   const now = Date.parse("2026-12-16T12:00:00Z");
   const at = (min: number) => new Date(now - min * 60_000).toISOString();
   const s = (id: string, more: Record<string, unknown> = {}) => ({ id, title: id, status: "idle" as const, createdAt: at(600), lastActiveAt: at(60), ...more });
@@ -4647,12 +4271,25 @@ test("the new UI's list rolls workers into their conversation and sorts by what 
 });
 
 test("the new UI's list keeps every session in a loop of creators", async () => {
-  const { rows } = await import("../src/next/list.ts");
+  const { rows } = await import("../src/ui/list.ts");
   const at = new Date().toISOString();
   const s = (id: string, more: Record<string, unknown>) => ({ id, title: id, status: "idle" as const, createdAt: at, lastActiveAt: at, ...more });
   assert.deepEqual(rows([s("a", { parentId: "b" }), s("b", { adoptedBy: "a" })]).map((r) => r.id).sort(), ["a", "b"]);
   // A helper that failed marks its conversation's row failed, not only waiting on you.
   assert.deepEqual(rows([s("top", { conversation: { line: "a helper failed", live: false } }), s("w", { parentId: "top", status: "failed" })]).map((r) => [r.id, r.group, r.failed]), [["top", "needs", true]]);
+});
+
+test("the new UI's list marks a Working row waiting when nothing in it runs", async () => {
+  const { rows } = await import("../src/ui/list.ts");
+  const at = new Date().toISOString();
+  const s = (id: string, more: Record<string, unknown>) => ({ id, title: id, status: "idle" as const, createdAt: at, lastActiveAt: at, ...more });
+  const list = rows([
+    s("goal", { conversation: { line: "goal still open", live: true } }),
+    s("turn", { status: "running", conversation: { line: "working", live: true } }),
+    s("helper", { conversation: { line: "1 helper working", live: true } }),
+    s("w", { parentId: "helper", status: "running" }),
+  ]);
+  assert.deepEqual(list.map((r) => [r.id, r.group, !!r.waiting]).sort(), [["goal", "working", true], ["helper", "working", false], ["turn", "working", false]]);
 });
 
 test("sessionName makes a name the runtime accepts", async () => {
@@ -4690,6 +4327,8 @@ test("a conversation's status line says what it's doing or the next thing it wai
   assert.equal(line({ schedules: ["2026-12-17T09:30:00"] }), "checks again at Thu 9:30 AM");
   assert.equal(line({ schedules: ["2026-12-16T11:00:00"] }), "check due");
   assert.equal(line({ resultWaiting: "Background command" }), "Background command finished · reply to pick it up");
+  assert.equal(line({ steps: { done: 3, total: 3, goal: true } }), "goal still open · 3 of 3 steps done");
+  assert.equal(line({}, [{ goal: true }]), "goal still open");
   assert.equal(line({ unread: true, steps: { done: 3, total: 4 } }), "finished · 1 step left");
   assert.equal(line({ status: "failed" }), "failed");
   assert.equal(line({}, [{ status: "failed" }]), "a helper failed");
@@ -4728,7 +4367,7 @@ test("a conversation is done once nothing it made is moving, its goal has no ste
 });
 
 test("the new UI's list groups conversations by the broker's state and drops a week-old Done", async () => {
-  const { rows } = await import("../src/next/list.ts");
+  const { rows } = await import("../src/ui/list.ts");
   const now = Date.parse("2026-12-16T12:00:00Z");
   const at = (min: number) => new Date(now - min * 60_000).toISOString();
   const s = (id: string, conversation: Record<string, unknown>, more: Record<string, unknown> = {}) =>
@@ -4758,12 +4397,12 @@ test("the new UI's list groups conversations by the broker's state and drops a w
 });
 
 test("the new UI's landing spots show a number only while on, and open at their own address", async () => {
-  const { spot, shownAddOn, addOnPath } = await import("../src/next/addons.ts");
+  const { spot, shownAddOn, addOnPath } = await import("../src/ui/addons.ts");
   assert.deepEqual(spot({ id: "a", kind: "app", name: "Inbox", icon: "📥", count: 3 }), { icon: "📥", count: 3, label: "Inbox, 3 waiting" });
   assert.deepEqual(spot({ id: "b", kind: "items", name: "ünder", count: 4, disabled: true }), { icon: "Ü", count: undefined, label: "ünder, turned off" });
   assert.deepEqual(spot({ id: "c", kind: "page", name: "Plan", count: 0, error: "addon.json isn't JSON" }), { icon: "P", count: undefined, label: "Plan, has a problem" });
   assert.equal(shownAddOn(addOnPath("pinned 1/x")), "pinned 1/x");
-  assert.equal(shownAddOn("/next/s/abc"), undefined);
+  assert.equal(shownAddOn("/s/abc"), undefined);
 });
 
 test("a PR's checks and review read as its next step, and a conversation whose last PR merges offers Close or Keep", async () => {
@@ -4833,7 +4472,7 @@ test("a PR's checks and review read as its next step, and a conversation whose l
 });
 
 test("the new UI's chat folds everything between two messages into one activity run", async () => {
-  const { activityLine, entries } = await import("../src/next/chat.ts");
+  const { activityLine, entries } = await import("../src/ui/chat.ts");
   const i = (id: string, kind: string, more: Record<string, unknown> = {}) => ({ id, kind, ts: "", ...more });
   const chat = entries([
     i("u1", "user"), i("r1", "reasoning"), i("t1", "tool", { name: "bash", detail: "git status", status: "error" }), i("t2", "tool", { name: "view", detail: "app.ts" }),
@@ -4845,7 +4484,7 @@ test("the new UI's chat folds everything between two messages into one activity 
 });
 
 test("the new UI's helpers line names what's working, else how the helpers ended", async () => {
-  const { helperLine, helpers } = await import("../src/next/chat.ts");
+  const { helperLine, helpers } = await import("../src/ui/chat.ts");
   const at = new Date().toISOString();
   const s = (id: string, more: Record<string, unknown> = {}) => ({ id, title: id, status: "idle" as const, createdAt: at, lastActiveAt: at, ...more });
   const sessions = [s("top"), s("copy Photos", { startedBy: "top", status: "running" }), s("its helper", { parentId: "copy Photos", status: "failed" }), s("other")];
@@ -4863,7 +4502,7 @@ test("the new UI's helpers line names what's working, else how the helpers ended
 });
 
 test("the new UI's Made here rows tag each kind, name what has no title, and say where a PR stands", async () => {
-  const { madeRow } = await import("../src/next/chat.ts");
+  const { madeRow } = await import("../src/ui/chat.ts");
   const m = (kind: string, url: string, more = {}) => madeRow({ kind, url, sessionId: "s", how: "made", ...more } as any);
   assert.deepEqual(m("pr", "https://github.com/o/r/pull/7", { title: "NAS backup job", state: "OPEN", next: "waiting for review" }), { tag: "PR", title: "NAS backup job", status: "waiting for review" });
   assert.deepEqual(m("issue", "https://github.com/o/r/issues/8", { state: "CLOSED" }), { tag: "Issue", title: "o/r#8", status: "closed" });
@@ -4873,7 +4512,7 @@ test("the new UI's Made here rows tag each kind, name what has no title, and say
 });
 
 test("the new UI's routing notes say where a new conversation's message went, and how to undo it", async () => {
-  const { routedLines } = await import("../src/next/chat.ts");
+  const { routedLines } = await import("../src/ui/chat.ts");
   const at = new Date().toISOString();
   const s = (id: string, more = {}) => ({ id, title: id, status: "idle" as const, createdAt: at, lastActiveAt: at, ...more });
   const nas = s("NAS move", { routed: [{ from: "new", at }, { from: "gone", at, reopened: true }] });
@@ -4885,17 +4524,17 @@ test("the new UI's routing notes say where a new conversation's message went, an
 });
 
 test("a topic window shows its topic, the list window the rest, and every window what needs the user", async () => {
-  const { shownIn } = await import("../src/next/list.ts");
+  const { shownIn } = await import("../src/ui/list.ts");
   const row = (id: string, group: string, topic?: string) => ({ id, title: id, group, line: "", asks: [], unread: false, failed: false, ...(topic ? { topic } : {}) }) as any;
   const all = [row("ask", "needs", "Money"), row("nas", "working", "NAS"), row("money", "working", "Money"), row("loose", "finished"), row("typed", "working", "NAS")];
   const ids = (window: string | undefined, open: string[], stay: string[] = []) => shownIn(all, window, open, new Set(stay)).map((r) => r.id);
-  const open = ["all", "topic-nas", "main"];
+  const open = ["all", "topic-nas"];
   assert.deepEqual(ids("topic-nas", open), ["ask", "nas", "typed"]);
   assert.deepEqual(ids("all", open), ["ask", "money", "loose"]);
   // Typed in the list window, it stays there too until it's done.
   assert.deepEqual(ids("all", open, ["typed"]), ["ask", "money", "loose", "typed"]);
   // With the NAS window closed, the list window shows NAS again.
-  assert.deepEqual(ids("all", ["all", "main"]), ["ask", "nas", "money", "loose", "typed"]);
+  assert.deepEqual(ids("all", ["all"]), ["ask", "nas", "money", "loose", "typed"]);
   // With no list window open, the first topic window opened also shows topics without a window.
   assert.deepEqual(ids("topic-nas", ["topic-nas", "topic-money"]), ["ask", "nas", "loose", "typed"]);
   assert.deepEqual(ids("topic-money", ["topic-nas", "topic-money"]), ["ask", "money"]);
@@ -4941,4 +4580,31 @@ test("a session queued for memory keeps its first message and pictures on disk u
   deliver();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(keptPictures("w"), []);
+});
+
+test("Switchyard finds copilot in Homebrew's prefixes before PATH, and falls back to the bare name", async () => {
+  const { findCopilot } = await import("../src/broker/paths.ts");
+  assert.equal(findCopilot("/a:/b", (f) => f === "/usr/local/bin/copilot" || f === "/b/copilot"), "/usr/local/bin/copilot");
+  assert.equal(findCopilot("/a:/b", (f) => f === "/b/copilot"), "/b/copilot");
+  assert.equal(findCopilot("/a", () => false), "copilot");
+});
+
+test("the LaunchAgent label is neutral for a new install and stays the same for an older one", async () => {
+  const { launchLabel } = await import("../src/broker/paths.ts");
+  assert.equal(launchLabel({}, () => false), "local.switchyard");
+  assert.equal(launchLabel({}, (f) => f.endsWith("/com.just-joshing.switchyard.plist")), "com.just-joshing.switchyard");
+  assert.equal(launchLabel({ SWITCHYARD_LABEL: "x.y" }, () => true), "x.y");
+});
+
+test("doctor wants Node 24 and finds the newest CLI that unpacked its SDK", async () => {
+  const { newestSdk, nodeCheck } = await import("../src/broker/doctor.ts");
+  assert.equal(nodeCheck("v24.1.0").level, "ok");
+  assert.equal(nodeCheck("v22.9.0").level, "fail");
+  const dir = mkdtempSync(join(tmpdir(), "sy-pkg-"));
+  for (const v of ["1.0.9", "1.0.10", "1.0.11"]) mkdirSync(join(dir, v), { recursive: true });
+  mkdirSync(join(dir, "1.0.9/copilot-sdk"));
+  mkdirSync(join(dir, "1.0.10/copilot-sdk"));
+  assert.equal(newestSdk(dir), "1.0.10");
+  assert.equal(newestSdk(join(dir, "none")), undefined);
+  rmSync(dir, { recursive: true, force: true });
 });

@@ -7,7 +7,7 @@
 //            adoptedBy marks it without touching how it was started, so undoing it is dropping the field.
 // A worker's ask_user question is held for its lead first (see holdsAsk), and reaches the user only
 // if the lead hasn't answered it within LEAD_HOLD_MS, or the lead closes or fails.
-import { canvasesNote, linkTip, mdLink, saidNote, sessionUrl } from "./children.ts";
+import { canvasesNote, descendsFrom, linkTip, mdLink, saidNote, sessionUrl } from "./children.ts";
 import { PORT } from "./paths.ts";
 
 /** How long a worker's question waits for its lead before it reaches the user. */
@@ -17,6 +17,22 @@ type Creators = { parentId?: string; startedBy?: string; adoptedBy?: string };
 
 /** The session a session reports to: the lead that adopted it (only ever one whose creator had gone), else the one that created it. */
 export const creatorId = (r: Creators | undefined): string | undefined => r?.adoptedBy ?? r?.parentId ?? r?.startedBy;
+
+/**
+ * Which session close_session closes: one this session created or adopted, or one below those, by id or
+ * by its exact name among them. The runtime's own close_session finds only sessions it's running that
+ * it created itself, so it fails for a parked worker and for one a lead adopted. A string is why not.
+ */
+export function closeTarget<T extends Creators & { id: string; title?: string; closedAt?: string }>(sessions: T[], callerId: string, idOrName: string): T | string {
+  const recOf = (id: string) => sessions.find((s) => s.id === id);
+  const below = sessions.filter((s) => descendsFrom(s.id, callerId, (id) => creatorId(recOf(id))));
+  const key = idOrName.trim();
+  const named = below.filter((s) => s.title === key);
+  const target = recOf(key) ?? (named.length === 1 ? named[0] : undefined);
+  if (!target) return named.length > 1 ? `${named.length} of your sessions are named "${key}"; give its id.` : `No session "${key}".`;
+  if (!below.includes(target)) return "You can only close sessions you created or adopted, or ones they created.";
+  return target;
+}
 
 /** The nearest live lead above a session, following its creators up; none for a session that is itself a lead. */
 export function leadAbove(id: string, recOf: (id: string) => Creators | undefined, isLiveLead: (id: string) => boolean): string | undefined {
@@ -58,11 +74,12 @@ export function adoptable<T extends Candidate>(sessions: T[], effortId: string, 
 export function leadNote(effortName: string): string {
   return [
     `You're the lead of "${effortName}": the user's one conversation for this effort. Switchyard lists you under the effort's name, so don't call rename_session, and don't call file_session.`,
-    "Do small and step-by-step work yourself. Hand anything that would keep you busy more than about a minute, or that can run alongside other work, to a worker: create_session, which nests it under you and has it report back to you. That keeps you free to reply to the user. Run the goal's independent steps in parallel, one worker each once mem-wait passes, not one at a time.",
+    "Do small and step-by-step work yourself. Hand anything that would keep you busy more than about a minute, or that can run alongside other work, to a worker: create_session, which nests it under you and has it report back to you. That keeps you free to reply to the user. Run the goal's independent steps in parallel, one worker each, not one at a time: Switchyard holds a start until there's memory for it.",
     "Workers' ask_user questions come to you first and the user doesn't see them yet. If the effort's goal, its decisions or the user's instructions settle one, answer it with answer_child_question and say in one line here what you answered and why. Otherwise ask the user yourself with ask_user, your pick marked \"(Recommended)\", and pass the answer on with answer_child_question. A question you leave goes to the user after 10 minutes.",
     `When a worker finishes, check its result, then paste its reply to the user word for word, tables and lists included, without shortening or rewording it. Link it on its name or "the worker", like [Fix offset settings gear](${sessionUrl("<id>")}), never a bare address, and add at most one line of your own. The note Switchyard sends you holds the whole reply; \`GET http://127.0.0.1:${PORT}/api/sessions/<id>/reply\` returns it too.`,
+    "Once you've checked a worker's result and passed it on, and it has no open question, PR or follow-up left, close it with close_session in that same turn, adopted sessions included. A finished worker left open stays in the list as live work.",
     "Be ready to say what's running, what's done and what waits on the user. When the user raises something unrelated to this effort, start a top-level session for it as described above; it hands itself to the right lead.",
-    "Keep the effort's goal, steps and decisions current with set_goal and record_decision: a later lead starts from them, not from this conversation.",
+    "Keep the effort's goal, steps and decisions current with set_goal and record_decision: a later lead starts from them, not from this conversation. Once you've verified the goal's done-when, mark it met with set_goal in that same turn: until then the list shows this conversation as working even after you've finished.",
   ].join(" ");
 }
 
@@ -75,7 +92,7 @@ export function workerNote(leadId: string): string {
 export function adoptedNote(adopted: { id: string; title: string }[]): string {
   if (!adopted.length) return "";
   return [
-    "(Switchyard: you're the new lead of this effort, and these open sessions now work for you. Their questions and turn-end replies come to you first. Read one's state with `GET http://127.0.0.1:" + PORT + "/api/sessions/<id>/items`, and the whole reply its last turn ended on with `.../reply`.",
+    "(Switchyard: you're the new lead of this effort, and these open sessions now work for you. Their questions and turn-end replies come to you first. Read one's state with `GET http://127.0.0.1:" + PORT + "/api/sessions/<id>/items`, and the whole reply its last turn ended on with `.../reply`. Close each one with close_session once its work is done and passed on.",
     ...adopted.map((a) => `- ${mdLink(a.title, a.id)} (id ${a.id})`),
     ")",
   ].join("\n");

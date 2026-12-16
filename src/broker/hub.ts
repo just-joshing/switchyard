@@ -4,7 +4,7 @@
 // so after a broker restart the sessions it kept open are attached again, mid-turn or not.
 import { randomUUID } from "node:crypto";
 import { dropPictures, keepPictures, keptPictures } from "./queued.ts";
-import { createReadStream, existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { CLI_PKG, COPILOT_BIN, COPILOT_HOME, COPILOT_SETTINGS, EFFORTS_DIR, HOME, PORT, remoteHistory, ROOT, SESSION_STATE_DIR, SRC, STATE_DIR } from "./paths.ts";
@@ -14,7 +14,7 @@ import { createdPrs, describe, nextStep, prPulses, prSteps, refs, sharedDocs, wa
 import { effortLinks, MadeIndex, madeBy, madeCounts, search as searchMade, type Conv, type Made } from "./made.ts";
 import { busy, conversation, type Part } from "./conversation.ts";
 import { lookupPr, tidy, tidyNote } from "./cleanup.ts";
-import { topOf } from "../next/list.ts";
+import { topOf } from "../ui/list.ts";
 import { cloudAllStopped, cloudChecked, cloudShellsEnded, cloudTaskId, cloudTaskUrls, cloudToCheck, cloudToolDone, noteCloudTasks, type CloudTask } from "./cloud.ts";
 import { ExternalScanner, type External } from "./external.ts";
 import { ReplayCache, readImage, replay } from "./replay.ts";
@@ -31,21 +31,20 @@ import { Pages } from "./page.ts";
 import { installed, search, type Installed } from "./customize.ts";
 import { fromQueue, withoutLanded, type Delivery, type Outgoing, type Sent } from "./outbox.ts";
 import { catchUpCommands, lastScheduleRunsIn, missedSchedules, openSchedulesIn, recreateCommand, scheduleLabel, scheduleView, type ScheduleEntry } from "./schedules.ts";
-import { heldSchedules, questionsTitle, lastReply, AskedTimes, NEXT_STEP_NOTE, autoAnswerText, questionFallback, type Fallback } from "./questions.ts";
+import { heldSchedules, lastReply, AskedTimes, NEXT_STEP_NOTE, autoAnswerText, questionFallback, type Fallback } from "./questions.ts";
 import { parseEvery, watchView, Watches, type Watch } from "./watches.ts";
 import { userIdleMs } from "./awake.ts";
 import { SetupWatcher, type SetupPart } from "./setup.ts";
 import { NO_TODOS, readTodosRetrying, type Todos } from "./todos.ts";
 import { DEFAULT_EFFORT } from "./automations.ts";
 import { matchTopic, TOPIC_NUDGE, topicNote, topicOf, topics } from "./topics.ts";
-import { adoptable, adoptedNote, adopterAfterMove, creatorId, holdsAsk, leadAbove, leadAskNote, leadNote, LEAD_HOLD_MS, releaseDelay, workerNote } from "./leads.ts";
+import { adoptable, adoptedNote, adopterAfterMove, closeTarget, creatorId, holdsAsk, leadAbove, leadAskNote, leadNote, LEAD_HOLD_MS, releaseDelay, workerNote } from "./leads.ts";
 import { FRESH_PREFIX, freshDue, freshRequest, freshSeed, heavy } from "./fresh.ts";
 import { changesNote, decisionFromAnswer, decisionsFor, effortNote, filingDue, filingNote, FINISHED_MS, goalEffortOf, isArea, moveBlocked, movedNote, NOTE_FINISHED, NOTE_SESSIONS, goalState, sessionThread, topicDecisionsNote, topicWide, tracksGoals, type Decision } from "./goals.ts";
 import { fitEffort, inference, type Choice, type Image, type ModelInfo } from "./models.ts";
 import { checkBackAt, checkBackMessage, CHECK_BACK_PREFIX } from "./warm.ts";
-import { breaksQuiet, summaryTitle } from "./quiet-hours.ts";
 import { DIRECT_TOOLS, runComputerUse } from "./computer-use.ts";
-import { addNotice, apply, dueForNameCheck, emptyTranscript, requestEnded, finishedWork, runningAgents, namedAfterFirstPrompt, nameDiffers, namingText, sessionName, userMessages, waitingOn, wakeAllowed, wakeMessage, withRenameNudge, type Item, type Status, type Transcript } from "./transcript.ts";
+import { addNotice, apply, dueForNameCheck, emptyTranscript, requestEnded, finishedWork, runningAgents, namedAfterFirstPrompt, nameDiffers, namingText, sessionName, subagentWakeMessage, userMessages, waitingOn, wakeAllowed, wakeMessage, withRenameNudge, type Item, type Status, type Transcript } from "./transcript.ts";
 import { asksFirst, describePermission, permissionResult, permissionSummary, type AgentMode, type PermissionChoice, type PermissionView } from "./permissions.ts";
 
 const cliSettings = (): Record<string, any> => {
@@ -187,6 +186,8 @@ interface Live {
   /** When the main agent's last turn ended. */
   turnEndedAt?: number;
   checkBackTimer?: NodeJS.Timeout;
+  /** Set while Switchyard waits to see whether the runtime starts a turn for a sub-agent that ended. */
+  subagentWakeTimer?: NodeJS.Timeout;
   checkBackDue?: number;
   /** A check-back was sent and its turn hasn't ended yet. */
   checkingBack?: boolean;
@@ -219,13 +220,14 @@ interface Live {
 // one orchestrator can't set off a chain of spawns. 1 means only top-level sessions spawn.
 const MAX_DEPTH = Number(process.env.SWITCHYARD_MAX_DEPTH ?? 1);
 const QUIET_MS = 20_000;
+/** How long after a background sub-agent ends Switchyard gives the runtime to start the idle session's turn itself. */
+const SUBAGENT_WAKE_MS = 5_000;
 const PR_POLL_MS = 2 * 60_000;
 // A send the runtime still hasn't confirmed after this long is hung, not on its way: on 2026-12-12 one
 // never returned, and every broker update waited on it for two days.
 const STUCK_SEND_MS = 120_000;
 // How often having a session on screen is written down; the list only needs to know about the last day.
 const VIEWED_EVERY_MS = 10 * 60_000;
-const COMMANDS_FILE = join(STATE_DIR, "commands.json");
 // A timer that runs every 15 seconds and comes back later than this means the Mac was asleep.
 const SLEPT_MS = 60_000;
 // How often the broker checks that the runtime host and its runtime are still running.
@@ -239,15 +241,15 @@ const PAUSE_CHECK_MS = 3000;
 const SHELL_TIMEOUT_MS = 60_000;
 export type ShellResult = { output: string; exitCode: number | null; error?: string; timedOut?: boolean };
 type Command = { name: string; aliases: string[]; description: string; kind: string; hint?: string; choices: { name: string; description: string }[]; duringRun: boolean };
-const SWITCHYARD_NOTE = `This session runs in Switchyard, a local web UI for Copilot sessions, not the terminal CLI. Terminal keys and TUI-only commands don't apply. In Switchyard the user stops a run with the Stop button, Esc twice or Ctrl+C in the message box; closes a session with /exit or /close, the × on its row in the session list, or "Close session" in its ⋯ menu; and restarts the broker with /restart. Type / in the message box for the slash commands Switchyard supports. Switchyard's session list shows the session's name, which starts as the first message: call rename_session once the task is clear, and again if the work moves on to a different task. create_session makes a session nested under this one, for work this session oversees; when one of those stops on a question, child_questions lists it and answer_child_question answers it if your task already tells you the answer (the user sees the question too, so leave real decisions to them). Sessions you start, with create_session or the API below with from, report back on their own: you get a message with the reply each time one ends a turn, and with the question when one asks something, so book no check for them. Keep each session to one topic, so long sessions don't sprawl. When a user message starts a topic unrelated to this session's work (not a follow-up, correction or step toward it), don't take it on here: start a top-level session for it the way the New session button does, POST http://127.0.0.1:${PORT}/api/efforts/<effort id>/sessions with JSON {prompt, name} and no from, so it files itself into the right goal or area. Write its prompt to stand alone: the user's words plus what it needs from this thread. Reply here in one line with its name, and carry on with this session's work. Whenever you mention another session to the user, put its link on its name or the words that mean it, like [the worker](http://127.0.0.1:${PORT}/s/<id>), never a bare address in parentheses. When the user asks for a separate session, do the same. For a session this one oversees, add from to that JSON; give a short name, or the prompt becomes it. Add "cloud": "owner/repo" to run it in a Copilot cloud sandbox on that repository instead of on this Mac. A cloud session can't message you, so when you need its result, book a check (see below) that reads GET http://127.0.0.1:${PORT}/api/sessions/<its id>/items: status "idle" means it finished and its last assistant item is the answer, and pending lists questions it waits on. It runs in your own mode. Add model or effort only when the user named one. The effort id is the name of the session's folder under ~/src/efforts, and from is your own session id (your folder under ~/.copilot/session-state), so the list nests the new session under yours until yours is closed. It's still a separate session, not a sub-agent: say so when you start it, and that closing this one moves it to the top level. To check back later on something no job of yours will report (a RAID sync, a delivery, a slow review) without the user having to ask, schedule a prompt on this session the way the user's /every and /after do: POST http://127.0.0.1:${PORT}/api/sessions/<session id>/command with JSON {"name": "every", "input": "15m <prompt>"} ("after" runs once); the session id is the name of the session's folder under ~/.copilot/session-state. Book the check before ending the turn that starts or takes over the work. The prompt names the whole job, the live source to read and what counts as finished. On work that takes hours, check every 30 to 60 minutes and report verified progress or a blocker at least hourly. Check something slower, like a delivery, only as often as it changes. A one-time check that finds the job still running books the next one. Have the prompt stop its schedule only once the whole job is verified done, cancelled, or handed to something that reports it: a pilot or first item that went fine isn't done. {"name": "every", "input": ""} lists the ids and {"name": "every", "input": "stop <id>"} stops one. When the check only reads a status (a queue, a download, a RAID sync) and needs no judgment until it changes, use a watch instead: POST http://127.0.0.1:${PORT}/api/sessions/<session id>/watches with JSON {"name", "command", "every": "10m", "until": "<regex>"} (until is optional; add "wake": "details" when the first line holds counts that change on their own). Switchyard runs the command as a script, shows its first output line as the session's status line, and messages you only when the output changes, the command fails, or the output matches until, which ends the watch. Unlike a scheduled prompt, it keeps running while a question waits on the user. Have the command print only what matters, with no timestamps. DELETE .../watches/<id> stops one. Work that reports its own outcome, like a sub-agent or an async shell that isn't detached, needs no scheduled check. Switchyard shows canvases beside the chat, and seeing something there often beats reading about it. Be inventive, and show what would help the user understand or decide without waiting to be asked: a Page holds markdown, sortable tables, boards, forms, images, a live local page and free HTML with scripts, so it can draw a diagram of how something works, a chart of numbers you pulled, a timeline, a mockup or live preview of the UI you're changing, or before and after side by side. Before sending a reply that explains how something works, compares things, lays out steps or reports on several things, decide what in it the user could see rather than read, and put that on a Page. Length isn't the test: a small flow diagram can beat three sentences, and the user would rather see a picture they didn't need than miss one that helped. Here the user sees every reply and canvas, not only a final summary. At a minimum, an explanation of a mechanism with three or more parts or steps gets a diagram on a Page, and any table bigger than 3 rows by 3 columns, a status of more than three things, a plan or a timeline goes on a Page, not in chat, even when chat would be quicker; the chat reply gives the short version and your recommendation. ${NEXT_STEP_NOTE} Questions and decisions still go through ask_user, which flags the session as needing the user. That includes an open offer, like "tell me which ones you want": in prose it scrolls away under later messages and gets forgotten. A low-stakes question can end with "If no answer by 9:30 AM, I'll go with \"<choice>\"." and Switchyard answers it with that choice then; never for anything costly or hard to undo. Keep each choice to a few words. In the question, explain any name the user hasn't seen. Say what each choice does and what it leaves unchanged. A Page form is only for values they fill in together, like settings or a list, and the chat reply says it's waiting. Use Choices when the user picks between options, especially visual ones. Keep updating an open page with set_block as the work moves, rather than opening another or reopening it, which replaces the whole page. A session can have several canvases and the user may have hidden them, so when a reply points to one, name it by its title (on the "Old NAS wipe" page, not "on the page"); the timeline links each canvas you open or update by that title. When the user wants a Page at hand beyond this task (a daily list, a review board they'll keep coming back to), pin it to the sidebar's icon bar as an add-on: POST http://127.0.0.1:${PORT}/api/addons with JSON {sessionId, instanceId, icon} (icon is one emoji). It opens full-window from there, answers from it still come to this session, and PATCH /api/addons/<id> with {count} puts a number on its button for what waits on the user (0 clears it). A tool the user will use again without you, such as a triage page whose buttons move files, is an add-on folder instead: Add-ons under Setup in Switchyard's README (${ROOT}README.md) has the format; put it where the user's instructions say their Switchyard additions belong. Both are landing spots: places the user goes back to for help that keeps coming up. When the user asks for the kind of recurring help they've asked for in other conversations, such as the same daily list or the same status check, offer with ask_user to build it a landing spot in their own layer, your pick marked (Recommended). When it would start a new kind of thing in their life, such as tracking a habit, ask before building anything.`;
+const SWITCHYARD_NOTE = `This session runs in Switchyard, a local web UI for Copilot sessions, not the terminal CLI. Terminal keys and TUI-only commands don't apply. In Switchyard the user stops a run with the Stop button under the message box; closes a conversation with /exit or /close, or Close on its row once its work is done; and restarts the broker with /restart. Type / in the message box for the slash commands Switchyard supports. Switchyard's list shows the conversation's name, which starts as the first message: call rename_session once the task is clear, and again if the work moves on to a different task. create_session makes a session nested under this one, for work this session oversees; when one of those stops on a question, child_questions lists it and answer_child_question answers it if your task already tells you the answer (the user sees the question too, so leave real decisions to them). Sessions you start, with create_session or the API below with from, report back on their own: you get a message with the reply each time one ends a turn, and with the question when one asks something, so book no check for them. Keep each session to one topic, so long sessions don't sprawl. When a user message starts a topic unrelated to this session's work (not a follow-up, correction or step toward it), don't take it on here: start a top-level session for it the way the box above the list does, POST http://127.0.0.1:${PORT}/api/efforts/<effort id>/sessions with JSON {prompt, name} and no from, so it tags itself with its topic and joins a goal it serves. Write its prompt to stand alone: the user's words plus what it needs from this thread. Reply here in one line with its name, and carry on with this session's work. Whenever you mention another session to the user, put its link on its name or the words that mean it, like [the worker](http://127.0.0.1:${PORT}/s/<id>), never a bare address in parentheses. When the user asks for a separate session, do the same. For a session this one oversees, add from to that JSON; give a short name, or the prompt becomes it. Add "cloud": "owner/repo" to run it in a Copilot cloud sandbox on that repository instead of on this Mac. A cloud session can't message you, so when you need its result, book a check (see below) that reads GET http://127.0.0.1:${PORT}/api/sessions/<its id>/items: status "idle" means it finished and its last assistant item is the answer, and pending lists questions it waits on. It runs in your own mode. Add model or effort only when the user named one. The effort id is the name of the session's folder under ${EFFORTS_DIR.replace(HOME, "~")}, and from is your own session id (your folder under ~/.copilot/session-state), so the new session shows as a helper inside your conversation until yours is closed. It's still a separate session, not a sub-agent: say so when you start it, and that closing this one moves it to the top level. To check back later on something no job of yours will report (a RAID sync, a delivery, a slow review) without the user having to ask, schedule a prompt on this session the way the user's /every and /after do: POST http://127.0.0.1:${PORT}/api/sessions/<session id>/command with JSON {"name": "every", "input": "15m <prompt>"} ("after" runs once); the session id is the name of the session's folder under ~/.copilot/session-state. Book the check before ending the turn that starts or takes over the work. The prompt names the whole job, the live source to read and what counts as finished. On work that takes hours, check every 30 to 60 minutes and report verified progress or a blocker at least hourly. Check something slower, like a delivery, only as often as it changes. A one-time check that finds the job still running books the next one. Have the prompt stop its schedule only once the whole job is verified done, cancelled, or handed to something that reports it: a pilot or first item that went fine isn't done. {"name": "every", "input": ""} lists the ids and {"name": "every", "input": "stop <id>"} stops one. When the check only reads a status (a queue, a download, a RAID sync) and needs no judgment until it changes, use a watch instead: POST http://127.0.0.1:${PORT}/api/sessions/<session id>/watches with JSON {"name", "command", "every": "10m", "until": "<regex>"} (until is optional; add "wake": "details" when the first line holds counts that change on their own). Switchyard runs the command as a script, shows its first output line as the session's status line, and messages you only when the output changes, the command fails, or the output matches until, which ends the watch. Unlike a scheduled prompt, it keeps running while a question waits on the user. Have the command print only what matters, with no timestamps. DELETE .../watches/<id> stops one. Work that reports its own outcome, like a sub-agent or an async shell that isn't detached, needs no scheduled check. Switchyard shows canvases beside the chat, and seeing something there often beats reading about it. Be inventive, and show what would help the user understand or decide without waiting to be asked: a Page holds markdown, sortable tables, boards, forms, images, a live local page and free HTML with scripts, so it can draw a diagram of how something works, a chart of numbers you pulled, a timeline, a mockup or live preview of the UI you're changing, or before and after side by side. Before sending a reply that explains how something works, compares things, lays out steps or reports on several things, decide what in it the user could see rather than read, and put that on a Page. Length isn't the test: a small flow diagram can beat three sentences, and the user would rather see a picture they didn't need than miss one that helped. Here the user sees every reply and canvas, not only a final summary. At a minimum, an explanation of a mechanism with three or more parts or steps gets a diagram on a Page, and any table bigger than 3 rows by 3 columns, a status of more than three things, a plan or a timeline goes on a Page, not in chat, even when chat would be quicker; the chat reply gives the short version and your recommendation. ${NEXT_STEP_NOTE} Questions and decisions still go through ask_user, which flags the session as needing the user. That includes an open offer, like "tell me which ones you want": in prose it scrolls away under later messages and gets forgotten. A low-stakes question can end with "If no answer by 9:30 AM, I'll go with \"<choice>\"." and Switchyard answers it with that choice then; never for anything costly or hard to undo. Keep each choice to a few words. In the question, explain any name the user hasn't seen. Say what each choice does and what it leaves unchanged. A Page form is only for values they fill in together, like settings or a list, and the chat reply says it's waiting. Use Choices when the user picks between options, especially visual ones. Keep updating an open page with set_block as the work moves, rather than opening another or reopening it, which replaces the whole page. A session can have several canvases and the user may have hidden them, so when a reply points to one, name it by its title (on the "Old NAS wipe" page, not "on the page"); the chat links each canvas you open or update by that title. When the user wants a Page at hand beyond this task (a daily list, a review board they'll keep coming back to), pin it above the list as an add-on: POST http://127.0.0.1:${PORT}/api/addons with JSON {sessionId, instanceId, icon} (icon is one emoji). It opens full-window from there, answers from it still come to this session, and PATCH /api/addons/<id> with {count} puts a number on it for what waits on the user (0 clears it). A tool the user will use again without you, such as a triage page whose buttons move files, is an add-on folder instead: Add-ons under Setup in Switchyard's README (${ROOT}README.md) has the format; put it where the user's instructions say their Switchyard additions belong. Both are landing spots: places the user goes back to for help that keeps coming up. When the user asks for the kind of recurring help they've asked for in other conversations, such as the same daily list or the same status check, offer with ask_user to build it a landing spot in their own layer, your pick marked (Recommended). When it would start a new kind of thing in their life, such as tracking a habit, ask before building anything.`;
 const PARK_AFTER_MS = Number(process.env.SWITCHYARD_PARK_MINUTES ?? 30) * 60_000;
 
-export function cleanEnv(): Record<string, string | undefined> {
-  // Inherited COPILOT_* supervisor variables make a nested copilot stall. Switchyard sends its
-  // own notifications, so the runtime's are off. SWITCHYARD tells hooks where they run, so one
-  // that only brings news can leave it to the notices strip instead of the session's context.
+export function cleanEnv(notifications = false): Record<string, string | undefined> {
+  // Inherited COPILOT_* supervisor variables make a nested copilot stall. The runtime's desktop
+  // notifications are off unless the Notifications setting is on: Switchyard's list shows what needs the user. SWITCHYARD
+  // tells hooks where they run, so one that only brings news can leave it to the notices strip instead of the session's context.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("COPILOT_")));
-  return { ...env, COPILOT_DISABLE_DESKTOP_NOTIFICATIONS: "1", SWITCHYARD: "1" };
+  return { ...env, ...(notifications ? {} : { COPILOT_DISABLE_DESKTOP_NOTIFICATIONS: "1" }), SWITCHYARD: "1" };
 }
 
 /**
@@ -292,8 +294,6 @@ export class Hub {
   private creating: string[] = [];
   /** Why each session's last create_session failed, which the runtime hides from its agent. */
   private createFailures = new Map<string, string>();
-  /** A lead being started, by effort, so two messages at once don't start two. */
-  private leadStarting = new Map<string, Promise<{ id: string; intro: string }>>();
   /** Sessions that handed their work over with file_session, to the session they handed it to. */
   private handedTo = new Map<string, string>();
   private scanTimer?: NodeJS.Timeout;
@@ -319,8 +319,6 @@ export class Hub {
   private wokeAt?: number;
   private catchingUp = false;
   private modelCache?: ModelInfo[];
-  /** The last slash command list seen in each effort folder, so a session that doesn't exist yet can offer them. */
-  private commandCache: Record<string, Command[]> = (() => { try { return JSON.parse(readFileSync(COMMANDS_FILE, "utf8")); } catch { return {}; } })();
   private readonly scanner = new ExternalScanner();
   private externals: (External & { effortId?: string })[] = [];
   private replays = new ReplayCache();
@@ -328,7 +326,7 @@ export class Hub {
   private setupChanged = new Set<SetupPart>();
   private readonly setup = new SetupWatcher(() => ({
     instructions: [join(COPILOT_HOME, "instructions"), join(COPILOT_HOME, "copilot-instructions.md")],
-    skills: [join(COPILOT_HOME, "skills"), join(COPILOT_HOME, "layer-skills"), ...(cliSettings().skillDirectories ?? [])],
+    skills: [join(COPILOT_HOME, "skills"), ...(cliSettings().skillDirectories ?? [])],
     hooks: [join(COPILOT_HOME, "hooks")],
   }), (parts) => this.reloadSetup(parts));
 
@@ -369,7 +367,7 @@ export class Hub {
   folders?: AddOnFolders;
 
   /**
-   * The icon bar's add-ons: pages pinned to it, each with its page's title and revision, then the
+   * The landing spots above the list: pages pinned there, each with its page's title and revision, then the
    * folders in addons.d. A revision lets a window mark one that changed since it was looked at.
    */
   addons(): ((AddOn & { kind: "page"; name: string; rev?: number; gone?: boolean }) | FolderAddOn)[] {
@@ -395,13 +393,9 @@ export class Hub {
    * restart; the call comes once the sessions it kept open are attached again, so they count as busy.
    */
   onRuntimeStart?: (host: HostInfo, adopted: boolean) => void;
-  /** Whether it's quiet hours now, when notifications wait (see alert). */
-  quietHours: () => boolean = () => false;
-  /** Top-level sessions that finished during quiet hours, for the summary when they end. */
-  private finishedQuietly = new Set<string>();
   private readonly askedTimes = new AskedTimes(join(STATE_DIR, "asked.json"));
   readonly watches = new Watches(join(STATE_DIR, "watches.json"), {
-    wake: (w, message, failed) => this.wakeForWatch(w, message, failed),
+    wake: (w, message) => this.wakeForWatch(w, message),
     changed: (id) => { const l = this.live.get(id); if (l) this.broadcast({ type: "session", session: this.summary(l) }); },
   });
 
@@ -450,7 +444,7 @@ export class Hub {
     const { client, host, adopted } = await connectHost({
       mode: "coding-agent",
       ...(builtinDirectories.length ? { plugins: { builtinDirectories } } : {}),
-    }, cleanEnv());
+    }, cleanEnv(this.store.settings().notifications));
     this.client = client;
     this.host = host;
     ownRoots.clear();
@@ -526,7 +520,7 @@ export class Hub {
     const theirs = await Promise.all([this.client, ...this.olds.map((o) => o.client)].map((c) => c.getStatus().then((s) => s.protocolVersion, () => undefined)));
     const blocked = theirs.map((p) => handoverBlocker(this.resources.current, p, protocol)).find(Boolean);
     if (blocked) return blocked;
-    const next = await startNextHost(this.host, cleanEnv()).catch((e) => e as Error);
+    const next = await startNextHost(this.host, cleanEnv(this.store.settings().notifications)).catch((e) => e as Error);
     if (next instanceof Error) return `the new runtime didn't start: ${next.message}`;
     this.handingOver = true;
     this.nextHost = next;
@@ -1361,7 +1355,6 @@ export class Hub {
     // An automation run's first message is Switchyard's; every other one comes from the user.
     const now = new Date().toISOString();
     const byUser = !(first && l.rec.automation);
-    if (byUser) this.finishedQuietly.delete(id);
     if (byUser) this.keepSharedDocs(l, prompt);
     this.store.updateSession(id, { lastActiveAt: now, ...(byUser ? { userAt: now } : {}) });
     const attachments = images.map((i) => ({ type: "blob" as const, data: i.data, mimeType: i.mimeType, displayName: i.name }));
@@ -1456,27 +1449,7 @@ export class Hub {
     if (l.rec.remote) return [];
     const session = await this.ensureLive(l);
     const { commands } = await session.rpc.commands.list({ includeBuiltins: true, includeSkills: true, includeClientCommands: true });
-    const list = commands.map((c: any) => ({ name: c.name, aliases: c.aliases ?? [], description: c.description, kind: c.kind, hint: c.input?.hint, choices: c.input?.choices ?? [], duringRun: c.allowDuringAgentExecution }));
-    const dir = this.store.effort(l.rec.effortId)?.dir;
-    if (dir && JSON.stringify(this.commandCache[dir]) !== JSON.stringify(list)) {
-      this.commandCache[dir] = list;
-      try { writeFileSync(COMMANDS_FILE, JSON.stringify(this.commandCache)); } catch {}
-    }
-    return list;
-  }
-
-  /**
-   * Slash commands for a session not started yet. The runtime only lists them for a live session,
-   * so this borrows: the list last seen in the effort's folder, a live session here, then any.
-   * It never starts a runtime just to ask.
-   */
-  async effortCommands(effortId: string): Promise<Command[]> {
-    const dir = this.store.effort(effortId)?.dir;
-    if (dir && this.commandCache[dir]) return this.commandCache[dir];
-    const live = [...this.live.values()].filter((l) => l.session && !l.rec.remote);
-    const donor = live.find((l) => l.rec.effortId === effortId) ?? live[0];
-    if (donor) return this.commands(donor.rec.id).catch(() => []);
-    return Object.values(this.commandCache)[0] ?? [];
+    return commands.map((c: any) => ({ name: c.name, aliases: c.aliases ?? [], description: c.description, kind: c.kind, hint: c.input?.hint, choices: c.input?.choices ?? [], duringRun: c.allowDuringAgentExecution }));
   }
 
   /**
@@ -1786,10 +1759,6 @@ export class Hub {
   }
 
   /** Parks every idle session in an effort; busy ones are left running. */
-  async parkEffort(effortId: string) {
-    for (const l of this.live.values()) if (l.rec.effortId === effortId) await this.park(l.rec.id).catch(() => {});
-  }
-
   async resume(id: string) {
     const l = this.need(id);
     const wasLive = !!l.session;
@@ -1984,60 +1953,6 @@ export class Hub {
     }
   }
 
-  /**
-   * Sends a message to an effort: to its lead, starting one if it has none. This is how the user's
-   * New session and an effort's message box reach a lead, and what a front desk above the leads would call.
-   * `exclude` keeps sessions out of the lead's adoption, and `lead` names an open session in the effort
-   * to make its lead when it has none. A live lead also takes on top-level sessions that arrived since
-   * it started. Returns the lead's id.
-   */
-  async messageEffort(effortId: string, text: string, opts: { images?: Image[]; agentMode?: AgentMode; exclude?: string[]; lead?: string } = {}): Promise<string> {
-    const effort = this.store.effort(effortId);
-    if (!effort || effort.archivedAt || !tracksGoals(effort)) throw new Error(`${effort?.name ?? effortId} can't have a lead`);
-    const live = this.leadOf(effort);
-    let intro = "";
-    let id = live;
-    if (opts.lead && opts.lead !== live) {
-      const rec = this.store.session(opts.lead);
-      if (live) throw new Error(`${effort.name} already has a lead (${live})`);
-      if (!rec || rec.closedAt || rec.effortId !== effort.id) throw new Error(`${opts.lead} isn't an open session in ${effort.name}`);
-      this.store.updateSession(rec.id, { adoptedBy: undefined });
-      id = rec.id;
-      intro = this.becomeLead(effort, id);
-    } else if (id) {
-      const adopted = this.adoptInto(effort.id, id, opts.exclude);
-      if (adopted.length) intro = adoptedNote(adopted);
-    } else {
-      let starting = this.leadStarting.get(effortId);
-      if (!starting) {
-        starting = this.startLead(effort, opts).finally(() => this.leadStarting.delete(effortId));
-        this.leadStarting.set(effortId, starting);
-        ({ id, intro } = await starting);
-      } else id = (await starting).id;
-    }
-    const prompt = [intro, text.trim()].filter(Boolean).join("\n\n");
-    if (prompt || opts.images?.length) await this.send(id, prompt, "next", opts.agentMode ?? this.modeOf(id) ?? "autopilot", opts.images);
-    return id;
-  }
-
-  private async startLead(effort: Effort, opts: { agentMode?: AgentMode; exclude?: string[] }): Promise<{ id: string; intro: string }> {
-    const id = randomUUID();
-    // Named before the session starts, so its system note says it's the lead.
-    this.store.updateEffort(effort.id, { leadId: id });
-    try {
-      await this.create(effort.id, { sessionId: id, lead: true, agentMode: opts.agentMode ?? "autopilot" });
-    } catch (e) {
-      this.store.updateEffort(effort.id, { leadId: undefined });
-      throw e;
-    }
-    this.broadcast({ type: "effort", effort });
-    const adopted = this.adoptInto(effort.id, id, opts.exclude);
-    const l = this.live.get(id);
-    if (l) this.broadcast({ type: "session", session: this.summary(l) });
-    console.log(`switchyard: started a lead for ${effort.name}${adopted.length ? `, taking on ${adopted.length} session${adopted.length === 1 ? "" : "s"}` : ""}`);
-    return { id, intro: adoptedNote(adopted) };
-  }
-
   /** Holds a worker's question for its lead; it goes to the user if the lead hasn't answered in time. */
   private hold(l: Live, p: Pending, leadId: string): void {
     // The runtime asks again after a broker restart; the hold counts from the first time.
@@ -2056,7 +1971,6 @@ export class Hub {
     this.armFallback(l, p);
     this.broadcast({ type: "pending", sessionId: l.rec.id, pending: [...l.pending.values()].map(view) });
     this.broadcast({ type: "session", session: this.summary(l) });
-    this.alert(l, "waiting", p.question);
   }
 
   private releaseHeldFor(leadId: string, why: string): void {
@@ -2064,7 +1978,7 @@ export class Hub {
   }
 
   /** What file_session does: works out where the session goes, and moves it once its turn ends. */
-  async fileSession(id: string, args: { to?: string; newGoal?: { name: string; goal: string; doneWhen: string; steps?: string[]; area?: string }; loose?: boolean; continueIn?: string; handoff?: string }): Promise<string> {
+  async fileSession(id: string, args: { to?: string; newGoal?: { name: string; goal: string; doneWhen: string; steps?: string[] }; loose?: boolean; continueIn?: string; handoff?: string }): Promise<string> {
     const l = this.need(id);
     const given = [args.to, args.newGoal, args.loose, args.continueIn].filter((x) => x !== undefined && x !== false).length;
     if (given !== 1) throw new Error("Give exactly one of to, newGoal, loose or continueIn");
@@ -2085,7 +1999,7 @@ export class Hub {
       const to = this.leadEffort(target.id)?.name ?? target.display ?? target.title ?? target.id;
       return done("close", `Handed over to "${to}". Tell the user in one line, with the link on its name: ${mdLink(to, target.id)}. This session closes when your turn ends.`);
     }
-    if (args.loose) return done(l.rec.effortId === SCRATCH_ID ? undefined : SCRATCH_ID, "Filed as a one-off in Scratch.");
+    if (args.loose) return done(l.rec.effortId === SCRATCH_ID ? undefined : SCRATCH_ID, "Filed with no goal.");
     if (args.to) {
       const effort = this.store.effort(args.to);
       if (!effort || effort.archivedAt || !tracksGoals(effort)) throw new Error(`No open effort with id ${args.to}`);
@@ -2100,14 +2014,12 @@ export class Hub {
     const g = args.newGoal!;
     const name = String(g.name ?? "").trim();
     if (!name || !String(g.goal ?? "").trim() || !String(g.doneWhen ?? "").trim()) throw new Error("A new goal needs a name, the goal and its done-when");
-    const area = g.area ? this.store.effort(g.area) : undefined;
-    if (g.area && (!area || !isArea(area))) throw new Error(`No area with id ${g.area}`);
-    const effort = this.store.updateEffort(this.store.createEffort(name).id, area ? { under: area.id } : {});
+    const effort = this.store.createEffort(name);
     const steps = (g.steps ?? []).map((text) => ({ text: String(text), done: false }));
     const { effort: withGoal } = this.store.setGoal(effort.id, { text: g.goal, doneWhen: g.doneWhen, steps }, { by: "agent", sessionId: id, why: "A new session filed itself here" });
     this.broadcast({ type: "effort", effort: withGoal });
     this.broadcast({ type: "decisions", effortId: effort.id });
-    return done(effort.id, `Started the goal "${effort.name}" (id ${effort.id})${area ? ` under ${area.name}` : ""}; this session moves there when your turn ends. Work toward it. ${this.becomeLead(withGoal, id)}`);
+    return done(effort.id, `Started the goal "${effort.name}" (id ${effort.id}); this session moves there when your turn ends. Work toward it. ${this.becomeLead(withGoal, id)}`);
   }
 
   /** Tags a top-level conversation with a topic, reusing an existing one that matches; an empty name clears it. */
@@ -2226,7 +2138,7 @@ export class Hub {
         skipPermission: true,
         handler: (args: { goal?: string; doneWhen?: string; status?: "active" | "met" | "dropped"; steps?: { text: string; done?: boolean }[]; why?: string }, inv: { sessionId: string }) => {
           const effort = effortOf(inv.sessionId);
-          if (isArea(effort)) throw new Error(`${effort.name} is an area, which has no goal. Use file_session's newGoal to give this work one.`);
+          if (isArea(effort)) throw new Error(`${effort.name} holds many unrelated conversations, so it has no goal. Use file_session's newGoal to give this work one.`);
           const steps = Array.isArray(args.steps) ? args.steps.map((x) => ({ text: String(x?.text ?? ""), done: !!x?.done })) : undefined;
           const { effort: updated, decision, changed } = this.store.setGoal(effort.id, { text: args.goal, doneWhen: args.doneWhen, status: args.status, steps }, { by: "agent", sessionId: inv.sessionId, why: args.why });
           if (!changed) return "The goal already says that; nothing changed.";
@@ -2237,13 +2149,13 @@ export class Hub {
         },
       }),
       defineTool("record_decision", {
-        description: "Record something the user settled in conversation that other sessions in this Switchyard effort should follow: a direction, a constraint, or a choice between options. Answers to ask_user and plan approvals are recorded already, unless the answer asked something back. Not for your own implementation choices. In an area (a long-lived effort with many topics), a decision reaches only this session's thread unless areaWide is set.",
+        description: "Record something the user settled in conversation that other sessions in this Switchyard effort should follow: a direction, a constraint, or a choice between options. Answers to ask_user and plan approvals are recorded already, unless the answer asked something back. Not for your own implementation choices. In an effort that holds many unrelated conversations, a decision reaches only this conversation's thread unless areaWide is set.",
         parameters: {
           type: "object",
           properties: {
             decision: { type: "string", description: "What was decided, as an instruction another session could follow" },
             why: { type: "string", description: "The reason the user gave, if any" },
-            areaWide: { type: "boolean", description: "In an area, whether it applies to every topic there, not only this session's thread. Leave out unless the user said so or it clearly does." },
+            areaWide: { type: "boolean", description: "In an effort that holds many unrelated conversations, whether it applies to every conversation on this topic, not only this one's thread. Leave out unless the user said so or it clearly does." },
           },
           required: ["decision"],
         },
@@ -2254,15 +2166,15 @@ export class Hub {
           const wide = isArea(effort) && args.areaWide === true;
           const d = this.decide(this.need(inv.sessionId), { kind: "recorded", text: String(args.decision).trim(), ...(args.why?.trim() ? { why: args.why.trim() } : {}), by: "agent", ...(wide ? { areaWide: true } : {}) });
           if (!d) return "Not recorded.";
-          return !isArea(effort) ? "Recorded. Other sessions in the effort will see it." : wide ? "Recorded. Every session in the area will see it." : "Recorded. Sessions in this thread will see it.";
+          return !isArea(effort) ? "Recorded. Other sessions in the effort will see it." : wide ? "Recorded. Every conversation on this topic will see it." : "Recorded. Sessions in this thread will see it.";
         },
       }),
       defineTool("file_session", {
-        description: "File this session under the Switchyard effort it belongs to, so the user never has to: an active goal it serves (`to`), a new goal for bounded work (`newGoal`), an area for an ongoing topic (`to`), or nowhere for a quick question (`loose`). Or, when another open session is already doing this same task, hand it over (`continueIn` with a `handoff`) and this session closes. Give exactly one of to, newGoal, loose or continueIn. The move happens when your turn ends.",
+        description: "File this session under the Switchyard goal it belongs to, so the user never has to: an active goal it serves (`to`), a new goal for bounded work (`newGoal`), or none (`loose`), for a quick question or ongoing work its topic covers. Or, when another open session is already doing this same task, hand it over (`continueIn` with a `handoff`) and this session closes. Give exactly one of to, newGoal, loose or continueIn. The move happens when your turn ends.",
         parameters: {
           type: "object",
           properties: {
-            to: { type: "string", description: "The id of an existing effort: a goal this work serves, or an area" },
+            to: { type: "string", description: "The id of an active goal this work serves" },
             newGoal: {
               type: "object",
               description: "A new effort for bounded work with a clear done-when",
@@ -2271,48 +2183,16 @@ export class Hub {
                 goal: { type: "string", description: "The outcome, in a sentence or two" },
                 doneWhen: { type: "string", description: "What has to be true to call it done, concrete enough to check" },
                 steps: { type: "array", items: { type: "string" }, description: "The parts of the work in order, if it splits into any" },
-                area: { type: "string", description: "The id of the area it belongs under, if any" },
               },
               required: ["name", "goal", "doneWhen"],
             },
-            loose: { type: "boolean", description: "A quick question or one-off that belongs nowhere: it stays in Scratch" },
+            loose: { type: "boolean", description: "A quick question, a one-off or ongoing work with no goal, which its topic covers" },
             continueIn: { type: "string", description: "The id of an open session already doing this same task" },
             handoff: { type: "string", description: "With continueIn: the user's request and anything you found, as that session's next message" },
           },
         },
         skipPermission: true,
-        handler: async (args: { to?: string; newGoal?: { name: string; goal: string; doneWhen: string; steps?: string[]; area?: string }; loose?: boolean; continueIn?: string; handoff?: string }, inv: { sessionId: string }) => this.fileSession(inv.sessionId, args),
-      }),
-      defineTool("start_outcome_effort", {
-        description: "From a session in an area (a long-lived effort with many topics), move bounded work with a clear done-when into a new Switchyard effort of its own: it gets the goal, and a new session there starts from your handoff. Only after the user agreed to the move.",
-        parameters: {
-          type: "object",
-          properties: {
-            name: { type: "string", description: "A short name for the new effort" },
-            goal: { type: "string", description: "The outcome, in a sentence or two" },
-            doneWhen: { type: "string", description: "What has to be true to call it done, concrete enough to check" },
-            handoff: { type: "string", description: "The new session's first message: the task, what was decided, what's still running, and which files and PRs matter" },
-          },
-          required: ["name", "goal", "doneWhen", "handoff"],
-        },
-        skipPermission: true,
-        handler: async (args: { name: string; goal: string; doneWhen: string; handoff: string }, inv: { sessionId: string }) => {
-          const area = effortOf(inv.sessionId);
-          if (!isArea(area)) throw new Error(`${area.name} isn't an area; it has its own goal already.`);
-          const name = String(args.name ?? "").trim(), handoff = String(args.handoff ?? "").trim();
-          if (!name || !String(args.goal ?? "").trim() || !handoff) throw new Error("Give a name, the goal and a handoff");
-          const effort = this.store.updateEffort(this.store.createEffort(name).id, { under: area.id });
-          this.broadcast({ type: "effort", effort });
-          const { effort: withGoal } = this.store.setGoal(effort.id, { text: args.goal, doneWhen: args.doneWhen ?? "" }, { by: "agent", sessionId: inv.sessionId, why: `Moved out of the area "${area.name}"` });
-          this.broadcast({ type: "effort", effort: withGoal });
-          // The new session leads the new effort; it's named lead before it starts, so its note says so.
-          const leadId = randomUUID();
-          this.store.updateEffort(effort.id, { leadId });
-          const started = await this.create(effort.id, { sessionId: leadId, lead: true, prompt: handoff, name, startedBy: inv.sessionId, agentMode: this.modeOf(inv.sessionId) })
-            .catch((e) => { this.store.updateEffort(effort.id, { leadId: undefined }); throw e; });
-          this.broadcast({ type: "effort", effort: this.store.effort(effort.id)! });
-          return `Started the effort "${effort.name}" (id ${effort.id}) with that goal, and a session there from your handoff. Tell the user with the link on its name, like ${mdLink(effort.name, started.id)}, and leave that work to it.`;
-        },
+        handler: async (args: { to?: string; newGoal?: { name: string; goal: string; doneWhen: string; steps?: string[] }; loose?: boolean; continueIn?: string; handoff?: string }, inv: { sessionId: string }) => this.fileSession(inv.sessionId, args),
       }),
     ];
   }
@@ -2364,6 +2244,24 @@ export class Hub {
           this.answer(child.rec.id, ask.requestId, response, "agent");
           console.log(`switchyard: ${this.title(this.need(inv.sessionId))} answered ${this.title(child)}'s question`);
           return `Answered: ${response.answer}`;
+        },
+      }),
+      defineTool("close_session", {
+        description: "Close a session you created or adopted, or one they created: stops any run, parks it and takes it out of the session list. Its history stays, a message reopens it, and the sessions it started stay open. Works whether it's running or parked.",
+        parameters: {
+          type: "object",
+          properties: { session_id: { type: "string", description: "Its full id, or its exact name" } },
+          required: ["session_id"],
+        },
+        overridesBuiltInTool: true,
+        skipPermission: true,
+        handler: async (args: { session_id: string }, inv: { sessionId: string }) => {
+          const target = closeTarget(this.store.sessions(), inv.sessionId, String(args.session_id ?? ""));
+          if (typeof target === "string") throw new Error(target);
+          if (target.closedAt) return `${target.title ?? target.id} was already closed.`;
+          await this.close(target.id);
+          console.log(`switchyard: ${this.title(this.need(inv.sessionId))} closed ${target.title ?? target.id}`);
+          return `Closed ${target.title ?? target.id} (${target.id}).`;
         },
       }),
     ];
@@ -2486,7 +2384,6 @@ export class Hub {
         this.deliverReport(lead!, note, [relayKey({ sessionId: l.rec.id, requestId: pending.requestId })]);
         return;
       }
-      this.alert(l, "waiting", p.question);
       if (p.kind === "ask") this.tellCreator(l, childAskNote(this.title(l), l.rec.id, p.question, p.choices, this.openCanvases(l), pending.said), [relayKey({ sessionId: l.rec.id, requestId: pending.requestId })]);
     });
   }
@@ -2582,6 +2479,8 @@ export class Hub {
   /** Whether something will start a turn in an idle session without anyone messaging it. */
   private canWake(l: Live): boolean {
     if (l.scheduleEntries.length || this.watches.of(l.rec.id).length || watching(l.rec.prWatch)) return true;
+    // wakeForSubagent wakes it when a background sub-agent ends.
+    if (l.t.subagents.size) return true;
     if (l.pending.size || l.outbox.length || waitingOn(l.t, l.shells)) return true;
     // A session it started reports back when its turn ends.
     return [...this.live.values()].some((c) => c !== l && !c.rec.closedAt && creatorId(c.rec) === l.rec.id && this.midTurn(c));
@@ -3005,6 +2904,7 @@ export class Hub {
       }
     }
     const before = l.t.status;
+    const agentsBefore = [...l.t.subagents];
     l.arrived?.push(e);
     if (e.type === "user.message" && e.data?.messageId) {
       l.queuedImages.delete(e.data.messageId);
@@ -3013,6 +2913,8 @@ export class Hub {
     }
     if (!e.agentId && ["user.message", "assistant.turn_start", "session.idle", "session.error"].includes(e.type)) l.turnPending = false;
     const ch = apply(l.t, e);
+    const agentsEnded = agentsBefore.filter((c) => !l.t.subagents.has(c));
+    if (agentsEnded.length) this.wakeForSubagent(l, agentsEnded);
     if (ch.items.length) this.broadcast({ type: "items", sessionId: l.rec.id, items: ch.items });
     if (ch.agent) this.broadcast({ type: "items", sessionId: `${l.rec.id}/${ch.agent.id}`, items: ch.agent.items });
     if (e.type === "tool.execution_complete") this.linkCreatedPrs(l, e.data?.toolCallId);
@@ -3067,12 +2969,11 @@ export class Hub {
       this.reloadIfQuiet(l).catch(() => {});
       this.refreshName(l).catch((err) => console.error(`switchyard: couldn't check ${this.title(l)}'s name: ${err.message}`));
     }
-    if (resultChanged || l.t.status !== before) this.wakeOrNotify(l);
+    if (resultChanged || l.t.status !== before) this.wakeOrMark(l);
     this.keepWarm(l);
     if (ch.summary || resultChanged || l.t.status !== before) this.broadcast({ type: "session", session: this.summary(l) });
     // Any finished turn stays marked until it's opened, so its last reply can't get lost among idle sessions.
     if (ch.attention === "done" && !this.worksForLead(l) && !l.freshing) this.markUnread(l);
-    if (ch.attention && !(ch.attention === "done" && (this.quiet(l) || l.freshing))) this.alert(l, ch.attention);
     // The request is over once the status settles idle; in autopilot an idle between its turns isn't that.
     if (l.t.status === "idle" && before !== "idle") {
       if (l.freshing) l.freshing = false;
@@ -3153,15 +3054,11 @@ export class Hub {
     return { watch: watchView(watch), output: run.output };
   }
 
-  /**
-   * A watch has news: the session gets it as a system message, resuming first if it was parked. A
-   * question waiting on the user would keep the session from reading it, so the user hears too.
-   */
-  private async wakeForWatch(w: Watch, message: string, failed: boolean): Promise<boolean> {
+  /** A watch has news: the session gets it as a system message, resuming first if it was parked. */
+  private async wakeForWatch(w: Watch, message: string): Promise<boolean> {
     const l = this.live.get(w.sessionId);
     if (!l || l.rec.closedAt) return false;
     console.log(`switchyard: watch ${w.name} woke ${this.title(l)}`);
-    if (this.asking(l).length) this.alert(l, failed ? "failed" : "result", `${w.name}: ${w.status ?? "changed"}`);
     await this.resume(l.rec.id);
     await l.session!.send({ prompt: message, mode: "enqueue", agentMode: l.mode ?? "autopilot", source: "system" } as any);
     return true;
@@ -3491,11 +3388,36 @@ export class Hub {
     }
   }
 
+  /**
+   * The runtime doesn't start a turn when a background sub-agent ends after the main agent's turn
+   * did: the agent_idle notice waits for the next message, and a write_agent follow-up sends none
+   * (seen 2026-12-16). So once the runtime has had a moment, Switchyard sends that next message.
+   */
+  private wakeForSubagent(l: Live, calls: string[]): void {
+    const endedAt = Date.now();
+    const agent = calls.map((c) => l.t.byId.get(`sa-${c}`)).find(Boolean);
+    clearTimeout(l.subagentWakeTimer);
+    l.subagentWakeTimer = setTimeout(() => {
+      l.subagentWakeTimer = undefined;
+      const session = l.session;
+      // Mid-turn, the runtime hands the main agent the notice itself; a turn that ended after the sub-agent saw it ending too.
+      if (!session || l.rec.closedAt || l.t.status !== "idle" || (l.turnEndedAt ?? 0) > endedAt) return;
+      if (l.pending.size || l.waking || l.turnPending || l.outbox.length || !wakeAllowed(l.wakes, Date.now())) return;
+      l.waking = true;
+      l.wakes = [...l.wakes.filter((t) => Date.now() - t < 3_600_000), Date.now()];
+      const text = subagentWakeMessage(agent?.name, agent?.agentId);
+      console.log(`switchyard: waking ${this.title(l)}: ${text}`);
+      // Marked as the system's, so it isn't counted as the user's message here or in events.jsonl.
+      session.send({ prompt: text, mode: "enqueue", agentMode: l.mode ?? "autopilot", source: "system" } as any)
+        .catch((err: any) => { l.waking = false; console.error(`switchyard: couldn't wake ${this.title(l)}: ${err.message}`); });
+    }, SUBAGENT_WAKE_MS);
+  }
+
   setWake(id: string, wake: boolean): void {
     const l = this.need(id);
     this.store.updateSession(id, { wake });
     this.broadcast({ type: "session", session: this.summary(l) });
-    this.wakeOrNotify(l);
+    this.wakeOrMark(l);
   }
 
   private wakes(l: Live): boolean {
@@ -3505,9 +3427,9 @@ export class Hub {
   /**
    * A background result is waiting for the next message. A session set to wake gets one from
    * Switchyard once it's idle, unless it waits on the user, was closed, or has had three wakes this
-   * hour; otherwise the user is notified once.
+   * hour; otherwise its row shows the result until the user replies.
    */
-  private wakeOrNotify(l: Live): void {
+  private wakeOrMark(l: Live): void {
     if (!l.resultWaiting || l.resultHandled) return;
     const session = l.session;
     const blocked = !session || !this.wakes(l) || !!l.rec.closedAt || l.pending.size > 0 || !wakeAllowed(l.wakes, Date.now());
@@ -3523,57 +3445,7 @@ export class Hub {
       return;
     }
     l.resultHandled = true;
-    if (this.quiet(l)) { if (!this.worksForLead(l)) this.markUnread(l); }
-    else this.alert(l, "result", `Finished after the turn ended: ${finishedWork(l.resultWaiting)}`);
-  }
-
-  /**
-   * Asks the windows to notify. During quiet hours only a failure, or a question from a session the
-   * user messaged a few minutes ago, gets through, without a sound; the rest wait for one summary
-   * when quiet hours end.
-   */
-  private alert(l: Live, kind: string, text?: string): void {
-    const quiet = this.quietHours();
-    if (quiet && !breaksQuiet(kind, l.rec.userAt, Date.now())) {
-      if (kind === "done") this.finishedQuietly.add(l.rec.id);
-      return;
-    }
-    this.broadcast({ type: "attention", kind, ...this.summary(l), text, ...(quiet ? { silent: true } : {}) });
-  }
-
-  /**
-   * Quiet hours are over: one notification for the sessions that need the user now, or that
-   * finished meanwhile and haven't been sent anything since, rather than one for each.
-   */
-  quietHoursEnded(): void {
-    const finished = this.finishedQuietly;
-    this.finishedQuietly = new Set();
-    const need = [...this.live.values()].filter((l) => !l.rec.closedAt
-      && (this.asking(l).length > 0 || (!!l.resultWaiting && !this.quiet(l)) || finished.has(l.rec.id)));
-    if (!need.length) return;
-    const asked = this.questionsWaiting();
-    const title = asked.length === need.length ? questionsTitle(asked.reduce((n, a) => n + a.n, 0)) : summaryTitle(need.length);
-    this.broadcast({ type: "attention", kind: "summary", title, text: this.titleList(need) });
-  }
-
-  /**
-   * Once a morning, when quiet hours end on a day they don't end on their own (a weekend), the
-   * questions still open, so one asked late the night before isn't left to scroll away.
-   */
-  morningNotice(): void {
-    const asked = this.questionsWaiting();
-    if (!asked.length) return;
-    this.broadcast({ type: "attention", kind: "summary", title: questionsTitle(asked.reduce((n, a) => n + a.n, 0)), text: this.titleList(asked.map((a) => a.l)), ...(this.quietHours() ? { silent: true } : {}) });
-  }
-
-  /** Open sessions with a question waiting on the user, and how many each has. */
-  private questionsWaiting(): { l: Live; n: number }[] {
-    return [...this.live.values()].filter((l) => !l.rec.closedAt && this.asking(l).length).map((l) => ({ l, n: this.asking(l).length }));
-  }
-
-  private titleList(ls: Live[]): string {
-    const titles = ls.slice(0, 3).map((l) => this.title(l));
-    return titles.join("\n") + (ls.length > titles.length ? `\nand ${ls.length - titles.length} more` : "");
+    if (this.quiet(l) && !this.worksForLead(l)) this.markUnread(l);
   }
 
   /** Settings changed, so check-backs may start or stop. */
@@ -3620,7 +3492,7 @@ export class Hub {
 
   /**
    * Sub-sessions and automation runs work in the background: finishing a turn, or a background
-   * result arriving, only marks them unread. They still ask for the user, with a notification and
+   * result arriving, only marks them unread. They still ask for the user, under Needs you and with
    * an amber light, for a question, form, plan or permission, and when they fail.
    */
   private quiet(l: Live): boolean {
@@ -3789,7 +3661,7 @@ export class Hub {
       background: l.detached.length ? l.detached : undefined,
       /** What finished after the turn ended; its result reaches the agent with the next message. */
       resultWaiting: l.resultWaiting && finishedWork(l.resultWaiting),
-      /** A sub-session or automation run, which notifies only when it needs the user or fails. */
+      /** A sub-session or automation run, which asks for the user only when it needs them or fails. */
       quiet: this.quiet(l),
       /** The session finished something the user hasn't opened it to see yet. */
       unread: !!l.rec.unread,

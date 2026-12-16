@@ -4,7 +4,7 @@
 //   - every open top-level conversation in an area, or in a goal or other effort under one, gets that
 //     topic, and one in an effort with no area gets a topic that fits the effort's name, if any does;
 //   - an open top-level conversation in a met or dropped goal is marked read, so it folds into Done;
-//   - the main window's record becomes the new UI's list window, keeping its workspace.
+//   - the main window's record becomes the list window's, keeping its workspace.
 // A conversation that already has a topic keeps it, and a helper shows its top conversation's.
 // Scratch and Automation runs are left alone. decisions.jsonl isn't rewritten: an area's area-wide
 // decisions reach every conversation tagged with its topic through Effort.topic (see topicWide).
@@ -12,11 +12,14 @@
 // and state.json says which folder, so --reverse puts back only what the migration changed.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { topOf } from "../next/list.ts";
-import { LIST, MAIN } from "../ui/links.ts";
+import { topOf } from "../ui/list.ts";
+import { LIST } from "../ui/links.ts";
 import { Decisions, isArea, tracksGoals } from "./goals.ts";
 import type { Effort, SessionRecord, StateFile } from "./store.ts";
 import { fitTopic, topics } from "./topics.ts";
+
+// The list window's name before topics.
+const MAIN = "main";
 
 export interface Change { on: "efforts" | "sessions" | "windows"; id: string; field: string; before?: unknown; after?: unknown }
 
@@ -87,7 +90,7 @@ export function plan(state: StateFile, areaWide: (effortId: string) => number = 
   const main = state.windows.find((w) => w.id === MAIN);
   if (main && !state.windows.some((w) => w.id === LIST)) {
     changes.push({ on: "windows", id: MAIN, field: "id", before: MAIN, after: LIST });
-    report.push(`Window "${MAIN}" becomes "${LIST}", the first /next window${main.workspace ? `, on workspace ${main.workspace}` : ""}.`);
+    report.push(`Window "${MAIN}" becomes "${LIST}", the list window${main.workspace ? `, on workspace ${main.workspace}` : ""}.`);
   } else if (main) report.push(`Window "${MAIN}" stays as it is: there's already a "${LIST}" window.`);
 
   const loose = (id: string) => convs.filter((s) => s.effortId === id).length;

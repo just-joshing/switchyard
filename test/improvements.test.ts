@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const { Improvements, parseReport } = await import("../src/broker/improvements.ts");
-const { betterRow, rows } = await import("../src/next/list.ts");
+const { betterRow, rows } = await import("../src/ui/list.ts");
 
 const now = Date.parse("2026-12-17T14:00:00Z");
 const at = (hours: number) => new Date(now - hours * 3600_000).toISOString();
@@ -55,7 +55,7 @@ test("the got-better row shows under Finished while unread, in Done for a week o
   assert.equal(betterRow([], now), undefined);
 
   const unread = betterRow([{ id: "a", at: at(8), items: [item, item] }, { id: "b", at: at(30), items: [item] }, { id: "c", at: at(50), readAt: at(40), items: [item] }], now)!;
-  assert.deepEqual([unread.row.group, unread.row.line, unread.row.unread, unread.row.href, unread.at], ["finished", "3 changes · 8h ago", true, "/next/better", at(8)]);
+  assert.deepEqual([unread.row.group, unread.row.line, unread.row.unread, unread.row.href, unread.at], ["finished", "3 changes · 8h ago", true, "/better", at(8)]);
 
   const read = betterRow([{ id: "a", at: at(8), readAt: at(1), items: [item] }], now)!;
   assert.deepEqual([read.row.group, read.row.line, read.row.unread, read.at], ["done", "1 change · 8h ago", false, at(1)]);

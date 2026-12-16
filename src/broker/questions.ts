@@ -103,8 +103,6 @@ export function heldSchedules(entries: ScheduleEntry[]): { name: string; next: s
   return entries.map((e) => ({ name: checkName(e), next: e.nextRunAt }));
 }
 
-export const questionsTitle = (n: number): string => `${n} question${n === 1 ? "" : "s"} waiting`;
-
 /**
  * When each open question was first asked, kept on disk so a question the runtime asks again after
  * a broker restart keeps its original deadline instead of starting the clock over.

@@ -1,0 +1,41 @@
+/* What page.html and choices.html share on top of theme.css: Markdown in a block, button rows, and
+   the picture viewer's close button. Each page styles its own blocks. */
+@import url("/ui/theme.css");
+
+.msg { overflow-wrap: break-word; }
+.msg a { overflow-wrap: anywhere; }
+.msg > :first-child, .msg > div > :first-child { margin-top: 0; }
+.msg > :last-child, .msg > div > :last-child { margin-bottom: 0; }
+/* Headings step down in clear sizes from h1 to h6; the smallest stays just under the text size. */
+.msg :is(h1, h2, h3, h4, h5, h6) { margin: 16px 0 6px; line-height: 1.25; font-weight: 600; font-family: var(--font-head); }
+.msg h1 { font-size: 1.75em; }
+.msg h2 { font-size: 1.45em; }
+.msg h3 { font-size: 1.2em; }
+.msg h4 { font-size: 1.05em; }
+.msg h5 { font-size: .95em; }
+.msg h6 { font-size: .9em; }
+.msg hr { border: 0; border-top: 2px solid color-mix(in srgb, var(--text) 30%, transparent); margin: 14px 0; }
+.msg pre { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--r1); padding: 8px; overflow-x: auto; }
+.msg :not(pre) > code { background: color-mix(in srgb, var(--text) 8%, transparent); border-radius: 4px; padding: 1px 5px; }
+.msg blockquote { margin: 8px 0; padding: 0 0 0 10px; border-left: 3px solid color-mix(in srgb, var(--text) 20%, transparent); color: var(--muted); }
+.msg blockquote > :first-child { margin-top: 0; }
+.msg blockquote > :last-child { margin-bottom: 0; }
+.msg ul, .msg ol { padding-left: 22px; margin: 6px 0; }
+.msg li + li { margin-top: 2px; }
+/* A blank line between items wraps each in a paragraph; keep those close to a tight list's spacing. */
+.msg li > p { margin: 0; }
+.msg li > p + p { margin-top: 4px; }
+.msg li:has(> p) + li { margin-top: 4px; }
+.msg li > ul, .msg li > ol { margin: 2px 0 0; }
+.msg ul + ul, .msg ol + ol, .msg ul + ol, .msg ol + ul { margin-top: 12px; }
+.msg table { display: block; overflow-x: auto; margin: 8px 0; }
+.msg th { font-weight: 600; text-align: left; }
+
+.seg { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { flex: 1 1 auto; }
+.seg button.on { border-color: var(--blue); background: var(--accent-bg); }
+
+.canvas-x { position: absolute; top: 8px; right: 10px; z-index: 2; width: 26px; height: 26px; padding: 0; border-radius: 50%; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); display: grid; place-items: center; }
+.canvas-x svg { display: block; }
+.canvas-x[hidden] { display: none; }
+.canvas-x:hover { color: var(--text); border-color: var(--muted); }

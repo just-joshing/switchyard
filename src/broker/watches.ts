@@ -104,7 +104,7 @@ export function watchMessage(w: Pick<Watch, "name" | "command" | "id">, r: Run, 
 
 export interface WatchHooks {
   /** The session has news. Returns false when the session is gone, which ends its watches. */
-  wake: (w: Watch, message: string, failed: boolean) => Promise<boolean>;
+  wake: (w: Watch, message: string) => Promise<boolean>;
   /** A watch's status line or list changed, for the session's summary. */
   changed: (sessionId: string) => void;
 }
@@ -192,7 +192,7 @@ export class Watches {
         w.heard = fingerprint(w, run);
         w.wakes = [...(w.wakes ?? []).filter((t) => Date.now() - t < 3_600_000), Date.now()];
         if (v.done) this.list = this.list.filter((x) => x !== w);
-        const alive = await this.hooks.wake(w, watchMessage(w, run, v.reason), run.exitCode !== 0).catch((e) => {
+        const alive = await this.hooks.wake(w, watchMessage(w, run, v.reason)).catch((e) => {
           console.error(`switchyard: watch ${w.name} couldn't wake its session: ${e.message}`);
           return true;
         });

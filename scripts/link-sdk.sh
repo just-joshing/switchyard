@@ -4,7 +4,8 @@
 # will attach to a runtime host that's still running uses the SDK of the CLI that runtime came from.
 set -euo pipefail
 root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-pkg="$HOME/.copilot/pkg/darwin-arm64"
+arch=$(uname -m); [ "$arch" = x86_64 ] && arch=x64
+pkg="$HOME/.copilot/pkg/$(uname -s | tr "[:upper:]" "[:lower:]")-$arch"
 newest=$(ls "$pkg" 2>/dev/null | grep -E '^[0-9]' | sort -V | tail -1 || true)
 [ -n "$newest" ] || { echo "switchyard: no Copilot CLI found in $pkg; install it and run copilot once" >&2; exit 1; }
 pick="$newest"

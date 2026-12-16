@@ -54,7 +54,7 @@ export interface Notice {
   title: string;
   detail?: string;
   url?: string;
-  /** The script it came from, without a sync tool's `<layer>--` prefix. */
+  /** The script it came from, without any `<layer>--` prefix. */
   source: string;
   /** The page's column headings over each item's rows, like ["Backup", "Library now"]. */
   columns?: [string, string];

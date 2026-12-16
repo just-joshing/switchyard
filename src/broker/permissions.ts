@@ -82,7 +82,7 @@ export function describePermission(request: Req, prompt?: Req): PermissionView {
   }
 }
 
-/** One line naming the request, for notifications. */
+/** One line naming the request, as its question. */
 export function permissionSummary(v: PermissionView): string {
   const what = v.command ?? v.url ?? v.paths?.join(", ") ?? v.tool;
   return what ? `${v.title}: ${what.split("\n")[0]}` : v.title;

@@ -1,20 +1,18 @@
-// Removing worktrees once the PRs they were for are merged or closed: an archived effort's, after
-// the user confirms them, and a conversation's, by itself once all its PRs are done (tidy()).
-// It only ever runs `git worktree remove` and `git branch -D`, on worktrees found through the
-// PRs or the symlinks in an effort's folder. Session logs, Switchyard's state and the effort folder are mined later
-// for what went wrong, and archived sessions must stay resumable, so guard() refuses them all.
+// Removing a conversation's worktrees by itself once all its PRs are merged or closed (tidy()).
+// It only ever runs `git worktree remove` and `git branch -D`, on worktrees found through the PRs.
+// Session logs, Switchyard's state and effort folders are mined later for what went wrong, and
+// closed sessions must stay resumable, so guard() refuses them all.
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { parse } from "./github.ts";
-import { COPILOT_HOME, EFFORTS_DIR, HOME, SRC, STATE_DIR } from "./paths.ts";
 
 const run = promisify(execFile);
 
 export interface PrInfo { url: string; repo: string; number: number; state: string; branch: string; headOid?: string; mergeCommit?: string }
 export interface Worktree { path: string; head?: string; branch?: string; detached: boolean; locked: boolean; prunable: boolean }
-export interface Facts { working?: boolean; prState: string; detached: boolean; dirty: boolean; moved?: boolean; recoverable: boolean }
+export interface Facts { prState: string; detached: boolean; dirty: boolean; moved?: boolean; recoverable: boolean }
 
 export interface Candidate {
   path: string;
@@ -45,15 +43,9 @@ export interface Protected {
 
 export interface Deps {
   lookupPr: (url: string) => Promise<PrInfo | undefined>;
-  /** The newest PR from this branch, for a worktree found through the effort folder. */
-  branchPr?: (repo: string, branch: string) => Promise<PrInfo | undefined>;
-  /** The effort's folder. The `effort` command links each of its worktrees there. */
-  effortDir?: string;
   src: string;
   protect: Protected;
 }
-
-export const defaultProtected = (effortDir: string): Protected => ({ inside: [COPILOT_HOME, STATE_DIR, EFFORTS_DIR, effortDir], contain: [HOME, SRC] });
 
 export function parseWorktrees(porcelain: string): Worktree[] {
   const out: Worktree[] = [];
@@ -76,7 +68,6 @@ export function parseWorktrees(porcelain: string): Worktree[] {
 
 /** Undefined means remove; otherwise the reason to keep it. */
 export function decide(f: Facts): string | undefined {
-  if (f.working) return "a session in this effort is still working";
   if (f.prState === "OPEN") return "PR still open";
   // A branch that never had a PR goes like a closed one: only once its work is on GitHub.
   if (f.prState !== "MERGED" && f.prState !== "CLOSED" && f.prState !== "NONE") return `PR is ${f.prState.toLowerCase() || "unknown"}`;
@@ -122,12 +113,6 @@ export async function lookupPr(url: string): Promise<PrInfo | undefined> {
   return { url, repo: p.repo, number: p.number, state: d.state, branch: d.headRefName, headOid: d.headRefOid, mergeCommit: d.mergeCommit?.oid };
 }
 
-export async function lookupBranchPr(repo: string, branch: string): Promise<PrInfo | undefined> {
-  const { stdout } = await run("gh", ["pr", "list", "-R", repo, "--head", branch, "--state", "all", "--limit", "1", "--json", "number,url,state,headRefName,headRefOid,mergeCommit"], { timeout: 20_000, maxBuffer: 1 << 20 });
-  const [d] = JSON.parse(stdout);
-  return d && { url: d.url, repo, number: d.number, state: d.state, branch: d.headRefName, headOid: d.headRefOid, mergeCommit: d.mergeCommit?.oid };
-}
-
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
 const repoOf = (remote: string) => remote.match(/github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/)?.[1]?.toLowerCase();
 
@@ -168,38 +153,20 @@ async function pastPr(path: string, clone: string, pr: PrInfo): Promise<boolean>
   return !await succeeds(path, ["merge-base", "--is-ancestor", "HEAD", pr.headOid]);
 }
 
-async function check(pr: PrInfo, clone: string, w: Worktree, listed: Worktree[], working: boolean, deps: Deps): Promise<Candidate> {
+async function check(pr: PrInfo, clone: string, w: Worktree, listed: Worktree[], deps: Deps): Promise<Candidate> {
   const base = { path: w.path, repo: pr.repo, branch: pr.branch, clone, pr: pr.number, prState: pr.state, url: pr.url, head: w.head };
   const refused = guard(w.path, pr.branch, clone, listed, deps.protect);
   if (refused) return { ...base, action: "keep", reason: refused };
   const dirty = !!(await git(w.path, ["status", "--porcelain"]).catch(() => "?")).trim();
-  const facts = { working, prState: pr.state, detached: w.detached, dirty, moved: await pastPr(w.path, clone, pr), recoverable: false };
+  const facts = { prState: pr.state, detached: w.detached, dirty, moved: await pastPr(w.path, clone, pr), recoverable: false };
   // Skip the slower checks once there's a reason to keep it already.
   if (!decide({ ...facts, recoverable: true })) facts.recoverable = await recoverable(w.path, clone, pr);
   const reason = decide(facts);
   return reason ? { ...base, action: "keep", reason } : { ...base, action: "remove" };
 }
 
-/** Worktrees of GitHub clones that the effort folder's symlinks point at. */
-async function folderWorktrees(dir: string): Promise<{ target: string; clone: string; repo: string }[]> {
-  let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
-  const out = [];
-  for (const e of entries) {
-    if (!e.isSymbolicLink()) continue;
-    const target = real(join(dir, e.name));
-    if (!isDir(target)) continue;
-    const common = (await git(target, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "")).trim();
-    if (!common.endsWith("/.git")) continue;
-    const clone = dirname(common);
-    const repo = repoOf((await git(clone, ["remote", "get-url", "origin"]).catch(() => "")).trim());
-    if (repo && real(clone) !== target) out.push({ target, clone, repo });
-  }
-  return out;
-}
-
-/** What cleanup would do for these links and the effort folder, without changing anything. */
-export async function plan(links: string[], working: boolean, deps: Deps): Promise<Candidate[]> {
+/** What cleanup would do for these PRs, without changing anything. */
+export async function plan(links: string[], deps: Deps): Promise<Candidate[]> {
   const prs = await Promise.all(links.filter((l) => parse(l)?.kind === "pr").map((l) => deps.lookupPr(l).catch(() => undefined)));
   const out: Candidate[] = [];
   if (!existsSync(deps.src)) return out;
@@ -210,17 +177,7 @@ export async function plan(links: string[], working: boolean, deps: Deps): Promi
     const listed = parseWorktrees(await git(clone, ["worktree", "list", "--porcelain"]).catch(() => ""));
     const w = listed.slice(1).find((x) => x.branch === pr.branch && !x.prunable);
     if (!w || out.some((c) => c.path === w.path)) continue;
-    out.push(await check(pr, clone, w, listed, working, deps));
-  }
-  const { effortDir, branchPr } = deps;
-  if (effortDir && branchPr) for (const { target, clone, repo } of await folderWorktrees(effortDir)) {
-    const listed = parseWorktrees(await git(clone, ["worktree", "list", "--porcelain"]).catch(() => ""));
-    const w = listed.slice(1).find((x) => real(x.path) === target && !x.prunable);
-    if (!w?.branch || out.some((c) => real(c.path) === target)) continue;
-    const pr = await branchPr(repo, w.branch).catch(() => null);
-    // null means the lookup failed, which says nothing about whether a PR exists.
-    if (pr === null) continue;
-    out.push(await check(pr ?? { url: "", repo, number: 0, state: "NONE", branch: w.branch }, clone, w, listed, working, deps));
+    out.push(await check(pr, clone, w, listed, deps));
   }
   return out;
 }
@@ -229,9 +186,9 @@ export async function plan(links: string[], working: boolean, deps: Deps): Promi
  * Removes the confirmed worktrees that still qualify. Everything is checked again first, since
  * a PR can reopen or a session can write to one between the dialog and the click.
  */
-export async function apply(links: string[], confirmed: string[], working: boolean, deps: Deps): Promise<{ removed: Candidate[]; kept: Candidate[] }> {
+export async function apply(links: string[], confirmed: string[], deps: Deps): Promise<{ removed: Candidate[]; kept: Candidate[] }> {
   const removed: Candidate[] = [], kept: Candidate[] = [];
-  const now = await plan(links, working, deps);
+  const now = await plan(links, deps);
   for (const path of confirmed) {
     const c = now.find((x) => x.path === path);
     if (!c) { kept.push({ path, repo: "", branch: "", clone: "", pr: 0, prState: "", url: "", action: "keep", reason: "no longer found for this effort's PRs" }); continue; }
@@ -255,8 +212,8 @@ export async function apply(links: string[], confirmed: string[], working: boole
 
 /** Removes every worktree of these PRs' branches that qualifies, with no one to confirm, and says why it kept the rest. */
 export async function tidy(prUrls: string[], deps: Deps): Promise<{ removed: Candidate[]; kept: Candidate[] }> {
-  const found = await plan(prUrls, false, deps);
-  const { removed, kept } = await apply(prUrls, found.filter((c) => c.action === "remove").map((c) => c.path), false, deps);
+  const found = await plan(prUrls, deps);
+  const { removed, kept } = await apply(prUrls, found.filter((c) => c.action === "remove").map((c) => c.path), deps);
   return { removed, kept: [...found.filter((c) => c.action === "keep"), ...kept] };
 }
 

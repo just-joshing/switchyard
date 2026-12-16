@@ -7,8 +7,6 @@ import { EFFORTS_DIR, remoteHistory, SESSION_STATE_DIR, STATE_DIR } from "./path
 import type { RemoteInfo } from "./remote.ts";
 import type { CloudTask } from "./cloud.ts";
 import { DEFAULT_QUIET_HOURS, type QuietHours } from "./quiet-hours.ts";
-import { DEFAULT_PUSH, type PushSettings } from "./push.ts";
-import { isNextWindow, MAIN, popOutOf } from "../ui/links.ts";
 import { Decisions, type Decision, type Goal, type GoalStatus, type GoalStep } from "./goals.ts";
 
 export interface Effort {
@@ -149,23 +147,28 @@ export interface Settings {
   keepAwake: boolean;
   /** Check back on a Claude session every few minutes while it waits on its own background work, so its prompt cache stays warm. */
   checkBack: boolean;
-  /** When Switchyard doesn't notify, and Sketchybar shows nothing waiting. */
+  /** When Sketchybar shows nothing waiting, except from a conversation the user is talking to. */
   quietHours: QuietHours;
-  /** Send notifications to the phone through ntfy too (see push.ts). */
-  push: PushSettings;
   /** Hold starting and resuming sessions while memory is tight (see resources.ts). */
   memoryGate: boolean;
   /** Remove a conversation's worktrees once all its PRs are merged or closed (see cleanup.ts). */
   cleanUpWorktrees: boolean;
   /** Start a conversation over with a fresh context window once its context gets heavy (see fresh.ts). */
   freshContext: boolean;
-  /** The icon bar's buttons as tab ids, in the order you arranged them; empty for the default order. */
-  barOrder: string[];
+  /** Pull new commits into Switchyard's clone hourly, which then restarts onto them (see updates.ts). */
+  pullUpdates: boolean;
+  /** Let the Copilot runtime show its desktop notifications; read when a runtime starts. */
+  notifications: boolean;
 }
 
-const DEFAULT_SETTINGS: Settings = { keepAwake: true, checkBack: true, quietHours: DEFAULT_QUIET_HOURS, push: DEFAULT_PUSH, memoryGate: true, cleanUpWorktrees: true, freshContext: true, barOrder: [] };
+/** Defaults for a new install. */
+const DEFAULT_SETTINGS: Settings = { keepAwake: true, checkBack: false, quietHours: { ...DEFAULT_QUIET_HOURS, on: false }, memoryGate: true, cleanUpWorktrees: false, freshContext: true, pullUpdates: false, notifications: false };
 
-/** A Page pinned to the sidebar's icon bar, kept current by the session that opened it. */
+/** What an install from before SETTINGS_VERSION 2 had for settings it never changed, so it keeps them. */
+const EARLIER_DEFAULTS: Partial<Settings> = { checkBack: true, cleanUpWorktrees: true, pullUpdates: true };
+const SETTINGS_VERSION = 2;
+
+/** A Page pinned above the list as a landing spot, kept current by the session that opened it. */
 export interface AddOn {
   id: string;
   sessionId: string;
@@ -184,6 +187,8 @@ export interface StateFile {
   sessions: SessionRecord[];
   windows: WindowRecord[];
   settings?: Partial<Settings>;
+  /** Which defaults the stored settings were written under (see withEarlierDefaults). */
+  settingsVersion?: number;
   addons?: AddOn[];
   /** The move to topics, once `switchyard migrate` has made it, and the backup folder that can undo it (see migrate.ts). */
   topicsMigration?: { at: string; backup: string };
@@ -204,6 +209,12 @@ export function withoutPruned(sessions: SessionRecord[], exists: (id: string) =>
   return sessions.filter((s) => exists(s.id) || Date.parse(s.lastActiveAt) > recent);
 }
 
+/** An older install's stored settings, with the defaults it ran on filled in where the defaults have since changed. */
+export function withEarlierDefaults(stored: Partial<Settings>): Partial<Settings> {
+  const filled: Partial<Settings> = { ...EARLIER_DEFAULTS, ...stored };
+  return { ...filled, quietHours: { ...DEFAULT_QUIET_HOURS, ...stored.quietHours } };
+}
+
 export class Store {
   private state: StateFile = { efforts: [], sessions: [], windows: [] };
   readonly decisions = new Decisions();
@@ -211,7 +222,13 @@ export class Store {
 
   constructor() {
     mkdirSync(STATE_DIR, { recursive: true });
-    if (existsSync(FILE)) this.state = { ...this.state, ...JSON.parse(readFileSync(FILE, "utf8")) };
+    const existed = existsSync(FILE);
+    if (existed) this.state = { ...this.state, ...JSON.parse(readFileSync(FILE, "utf8")) };
+    if ((this.state.settingsVersion ?? 1) < SETTINGS_VERSION) {
+      if (existed) this.state.settings = withEarlierDefaults(this.state.settings ?? {});
+      this.state.settingsVersion = SETTINGS_VERSION;
+      this.save();
+    }
     this.ensureScratch();
     this.dropWorkspaceHomes();
     this.adoptEffortFolders();
@@ -327,7 +344,7 @@ export class Store {
   }
 
   settings(): Settings {
-    return { ...DEFAULT_SETTINGS, ...this.state.settings, quietHours: { ...DEFAULT_QUIET_HOURS, ...this.state.settings?.quietHours }, push: { ...DEFAULT_PUSH, ...this.state.settings?.push } };
+    return { ...DEFAULT_SETTINGS, ...this.state.settings, quietHours: { ...DEFAULT_SETTINGS.quietHours, ...this.state.settings?.quietHours } };
   }
 
   updateSettings(patch: Partial<Settings>): Settings {
@@ -401,13 +418,12 @@ export class Store {
     return moved;
   }
 
-  // Windows used to be named after their AeroSpace workspace and efforts to live in one. Now there's
-  // the main window, pop-outs and the new UI's windows, so efforts lose their homes and only those
-  // windows are remembered.
+  // Windows used to be named after their AeroSpace workspace and efforts to live in one, so efforts
+  // lose their homes and only windows with a name are remembered.
   private dropWorkspaceHomes(): void {
     const homed = this.state.efforts.filter((e) => "homeWindow" in e);
     for (const e of homed) delete (e as { homeWindow?: string }).homeWindow;
-    const kept = this.state.windows.filter((w) => w.id === MAIN || popOutOf(w.id) || isNextWindow(w.id));
+    const kept = this.state.windows.filter((w) => /^(main|all|(effort|session|addon|topic)-.+)$/.test(w.id));
     if (!homed.length && kept.length === this.state.windows.length) return;
     this.state.windows = kept;
     this.save();

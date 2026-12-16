@@ -30,21 +30,3 @@ export function unmarked(labels: string[], ids?: string[]): string[] {
   }
   return labels;
 }
-
-const VERDICT = /(<li>(?:<p>)?Verdict:\s*)(?:<strong>)?(Approve|Comment|Request changes)(?:<\/strong>)?/;
-
-/**
- * A draft review's rendered question with its verdict as a tag, so an approval doesn't read the
- * same as a comment. Runs on sanitized HTML and adds only Switchyard's own markup.
- */
-export function markVerdict(html: string): string {
-  return html.replace(VERDICT, (_, lead: string, verdict: string) =>
-    `${lead}<span class="verdict verdict-${verdict.split(" ")[0].toLowerCase()}">${verdict}</span>`);
-}
-
-/** The index of the choice a key picks: 1 to 9 pick the first nine. */
-export function choiceForKey(key: string, count: number): number | undefined {
-  if (!/^[1-9]$/.test(key)) return undefined;
-  const i = Number(key) - 1;
-  return i < count ? i : undefined;
-}

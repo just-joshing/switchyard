@@ -7,7 +7,7 @@ import { join } from "node:path";
 process.env.SWITCHYARD_STATE = mkdtempSync(join(tmpdir(), "switchyard-fresh-"));
 const { heavy, freshDue, FRESH_PREFIX, FRESH_RETRY_MS } = await import("../src/broker/fresh.ts");
 const { apply, emptyTranscript } = await import("../src/broker/transcript.ts");
-const { entries } = await import("../src/next/chat.ts");
+const { entries } = await import("../src/ui/chat.ts");
 const { Hub } = await import("../src/broker/hub.ts");
 const { ResourceMonitor } = await import("../src/broker/resources.ts");
 
@@ -53,7 +53,7 @@ test("the transcript tracks context use and compactions, and marks where the con
     ["notice", "Continued with a fresh context"],
     ["assistant", "Picked up."],
   ], "the seed isn't shown as something the user typed");
-  assert.deepEqual(entries(t.items as any).map((e) => e.kind), ["activity", "fresh", "message"], "/next draws the line on its own, between the runs either side");
+  assert.deepEqual(entries(t.items as any).map((e) => e.kind), ["activity", "fresh", "message"], "the chat draws the line on its own, between the runs either side");
 });
 
 function hubWith(recs: Record<string, any>, settings = { freshContext: true }) {

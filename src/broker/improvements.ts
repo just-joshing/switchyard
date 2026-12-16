@@ -1,6 +1,6 @@
 // Reports from runs that changed Switchyard or its setup on their own, such as a nightly
 // self-improvement run: what each change was, why it was made, where it landed and how to undo
-// it. The new UI shows unread reports as one row under Finished. One JSON file per report.
+// it. The app shows unread reports as one row under Finished. One JSON file per report.
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";

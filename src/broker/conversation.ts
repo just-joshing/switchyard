@@ -97,7 +97,8 @@ export function conversation(top: Top, helpers: Part[], now = new Date()): Conve
   else if (parts.some((p) => p.queued)) line = "queued for memory";
   else if (failed) line = "a helper failed";
   else if (result) line = `${helpers.find((p) => p.resultWaiting)!.resultWaiting} finished in a helper`;
-  else if (live) line = join(waitingOn(parts, top.prs, now), steps);
+  // Only an unmet goal keeps it live, so say so rather than leave a blank line under Working.
+  else if (live) line = join(waitingOn(parts, top.prs, now) || "goal still open", steps);
   else {
     const left = top.steps && top.steps.done < top.steps.total ? `${plural(top.steps.total - top.steps.done, "step")} left` : "";
     line = join(top.unread ? "finished" : "", left);

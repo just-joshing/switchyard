@@ -1,0 +1,7 @@
+/* A dark theme with a warm orange accent. Anything it leaves out comes from Night yard. */
+[data-theme="ember"] {
+  --theme-name: "Ember";
+  --bg0: #1a1412; --panel0: #221a17; --panel2: #2a201c; --line: #3a2c26; --text: #f3ebe6; --muted: #b4a49b;
+  --blue: #ff9a5c; --sel: #33251f; --accent-bg: #3a261c; --accent-line: #8a4f2e;
+  --primary: #c4602a; --primary-line: #ff9a5c;
+}

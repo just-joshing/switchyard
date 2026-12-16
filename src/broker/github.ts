@@ -161,11 +161,6 @@ function viewer(): Promise<string | undefined> {
   return login;
 }
 
-/** What a "Merge when ready" session is told. Pressing the button is the user's go-ahead to merge this PR only. */
-export function mergePrompt(url: string): string {
-  return `Drive ${url} to merged, using the \`ship-pr\` skill. Copilot's PR watcher is already watching this PR for you: the runtime wakes this session when a check fails, a review lands or a merge conflict appears, and Switchyard tells you when the PR is green or the watcher is blocked. So don't poll the PR, watch its checks or start a watcher of your own, ship-pr's \`ccr-watch\` included; end your turn while you wait. Request Copilot's review with \`gh pr edit ${url} --add-reviewer copilot-pull-request-reviewer\`, and the watcher wakes you when it lands. Fix failing checks, merge conflicts and review comments you've verified, run ship-pr's reviews, and wait for the approvals the repository requires; never request a review from a person. Merge it once CI is green and it's approved. The user pressing "Merge when ready" on this PR is their approval to merge it, and only it. Stop and ask (with ask_user) if anything would need a force-push to an already approved PR, or a decision from them.`;
-}
-
 /** Carried into the turns Copilot's PR watcher starts in a Merge when ready session. */
 export const WATCH_INSTRUCTIONS = "Follow the ship-pr skill. Verify a review comment before acting on it, never request a review from a person, and don't merge from a watcher turn: the session merges once ship-pr's reviews are done.";
 

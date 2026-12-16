@@ -1,0 +1,50 @@
+/* Pieces of Switchyard's own look for add-on pages, which get this after theme.css. Every class starts
+   with sy- so it can't restyle a page that already uses a name like .row or .chip; a page opts in by
+   using the class. The values follow the session list in style.css, so an add-on reads like the rest
+   of the app. */
+
+/* A section label with its count: <h2 class="sy-label">Waiting <span class="n">3</span></h2> */
+.sy-label { margin: 14px 0 4px; color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.sy-label .n { margin-left: 2px; font-weight: 400; }
+
+/* Filters as quiet text, the picked one on the selected-row tint: buttons with aria-pressed. */
+.sy-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+.sy-tabs > button { padding: 2px 8px; border-color: transparent; background: none; color: var(--muted); }
+.sy-tabs > button:hover { border-color: transparent; color: var(--text); }
+.sy-tabs > button[aria-pressed="true"] { border-color: var(--line); background: var(--sel); color: var(--text); }
+.sy-tabs .n { margin-left: 4px; color: var(--muted); }
+
+/* A list of rows: a light, then the title over a quieter line, then anything on the right. */
+.sy-list { margin: 0; padding: 0; list-style: none; }
+.sy-row { display: flex; align-items: flex-start; gap: 7px; padding: 4px 6px; border-radius: var(--r1); }
+.sy-row:hover, .sy-row[aria-current] { background: var(--sel); }
+.sy-row > .sy-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sy-title, .sy-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sy-line { color: var(--muted); font-size: 11.5px; }
+/* Amber is kept for what waits on the user, as on the session list. */
+.sy-row.sy-needs { border: 1px solid var(--amber); border-radius: var(--r2); }
+
+/* A state light. Without a modifier it's the quiet one; give it role="img" and an aria-label. */
+.sy-light { flex: none; display: inline-block; width: 7px; height: 7px; margin-top: 6px; border-radius: 50%; background: var(--muted); }
+.sy-light.ok { background: var(--green); }
+.sy-light.needs { background: var(--amber); }
+.sy-light.bad { background: var(--red); }
+.sy-light.info { background: var(--blue); }
+
+.sy-chip { display: inline-block; padding: 0 5px; border: 1px solid var(--line); border-radius: var(--r1); color: var(--text); font-size: 10.5px; line-height: 1.5; white-space: nowrap; }
+.sy-chip.needs { border-color: var(--amber); }
+.sy-chip.bad { border-color: var(--red); }
+
+/* Secondary actions as quiet text with a dot between, like a finished session's Close · Keep. */
+.sy-acts { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px; color: var(--muted); font-size: 12px; }
+.sy-acts > button, .sy-acts > a { padding: 0; border: 0; background: none; color: var(--muted); font: inherit; text-decoration: none; cursor: pointer; }
+.sy-acts > button:hover, .sy-acts > a:hover, .sy-acts > button:focus-visible, .sy-acts > a:focus-visible { color: var(--text); text-decoration: underline; }
+/* inline-block keeps the hover underline off the dot. */
+.sy-acts > * + *::before { content: "·"; display: inline-block; margin-right: 4px; color: var(--muted); }
+.sy-acts > button:disabled { opacity: 1; color: var(--dim); text-decoration: none; cursor: default; }
+
+/* The choice we'd pick, as on a question's answers: a green border rather than a solid green fill. */
+button.sy-rec { border-color: var(--green); }
+
+/* Long text cut to two lines; drop the class to show it all. */
+.sy-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

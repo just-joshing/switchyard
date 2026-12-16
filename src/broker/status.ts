@@ -1,7 +1,7 @@
 // Per-workspace rollup for Sketchybar: ~/.local/state/switchyard/status.json, a flat status.txt
 // ("<workspace>|<waiting|failed|result|running>" per line, for Lua), then a `switchyard_update` trigger.
-// A session counts on the workspace of the window that owns it (src/ui/links.ts owningWindow), where
-// its notifications come from too. With no Switchyard window open, nothing shows.
+// A session counts on the workspace of the window that owns it (src/ui/links.ts owningWindow). With
+// no Switchyard window open, nothing shows.
 import { execFile } from "node:child_process";
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -45,7 +45,7 @@ export const barState = (w: Workspace): string => w.waiting ? "waiting" : w.fail
 /** The workspace a session's dot goes on: that of the open window that owns it, if AeroSpace has placed it. */
 export function dotWorkspace(open: string[], windows: WindowRecord[]): (s: SessionState) => string | undefined {
   return (s) => {
-    const owner = owningWindow({ sessionId: s.id, effortId: s.effortId, topic: s.topic, startedIn: s.startedIn }, open, windows);
+    const owner = owningWindow(s, open);
     return owner.open ? windows.find((w) => w.id === owner.window)?.workspace : undefined;
   };
 }

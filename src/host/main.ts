@@ -28,7 +28,7 @@ const token = randomBytes(24).toString("hex");
 const pin = process.env.SWITCHYARD_CLI ? ["--prefer-version", process.env.SWITCHYARD_CLI] : [];
 // The runtime lists skills with their descriptions only up to this many characters and names the
 // rest without saying when to use them, so the model rarely picks those. The default (15,000) is
-// smaller than a large skill list; a skill-budget check can compare against this number.
+// smaller than a large skill collection needs.
 const SKILL_CHAR_BUDGET = process.env.SKILL_CHAR_BUDGET ?? "22000";
 const LOADERS = join(STATE_DIR, "copilot-bin");
 let copilot = COPILOT_BIN;

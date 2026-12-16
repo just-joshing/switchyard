@@ -1,10 +1,11 @@
-// Opening Switchyard windows in Edge. Until Switchyard is installed as an Edge app, each window is a
-// plain `--app=<url>` window. Once it is, windows open as that app, which paints its title bar in the
+// Opening Switchyard windows in Edge, or in another browser that takes `--app=<url>` when Edge isn't
+// installed, or in a tab of the default browser when none is. Until Switchyard is installed as an Edge
+// app, each window is a plain `--app=<url>` window. Once it is, windows open as that app, which paints its title bar in the
 // page's theme-color (src/ui/theme.js) and runs under the app's own bundle id.
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EDGE, HOME } from "./paths.ts";
+import { BROWSER, EDGE, HOME } from "./paths.ts";
 
 /** Where Edge puts the small macOS app it makes for each installed web app. */
 export const EDGE_APPS_DIR = join(HOME, "Applications/Edge Apps.localized");
@@ -31,6 +32,7 @@ export function edgeArgs(url: string, app: EdgeApp | undefined): string[] {
   return app ? [`--app-id=${app.id}`, `--app-launch-url-for-shortcuts-menu-item=${url}`] : [`--app=${url}`];
 }
 
-export function openEdgeWindow(url: string, app = installedApp(EDGE_APPS_DIR, new URL(url).origin)): void {
-  spawn(EDGE, edgeArgs(url, app), { detached: true, stdio: "ignore" }).unref();
+export function openEdgeWindow(url: string, browser = BROWSER): void {
+  const [command, args] = !browser ? ["open", [url]] : browser === EDGE ? [EDGE, edgeArgs(url, installedApp(EDGE_APPS_DIR, new URL(url).origin))] : [browser, [`--app=${url}`]];
+  spawn(command, args, { detached: true, stdio: "ignore" }).unref();
 }

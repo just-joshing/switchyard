@@ -1,0 +1,20 @@
+#!/bin/bash
+# An add-on without a page of its own: `items` lists the five largest files in ~/Downloads, and each
+# one's Show button reveals it in Finder. `count` is the number on the add-on's button.
+set -euo pipefail
+dir="$HOME/Downloads"
+largest() { find "$dir" -maxdepth 1 -type f -size +100M -print0 | xargs -0 ls -S 2>/dev/null | head -5; }
+case "${1:-}" in
+  count) largest | wc -l | tr -d ' ' ;;
+  items)
+    # shellcheck disable=SC2016  # the template literal is JavaScript, not shell
+    largest | node -e '
+      const files = require("fs").readFileSync(0, "utf8").split("\n").filter(Boolean);
+      const items = files.map((f) => ({ id: f, title: require("path").basename(f), detail: `${Math.round(require("fs").statSync(f).size / 1e6)} MB`, actions: [{ id: "show", label: "Show" }] }));
+      console.log(JSON.stringify(items.length ? [{ severity: "info", title: "Big downloads", items }] : []));' ;;
+  act)
+    [ "${2:-}" = show ] || { echo "unknown action ${2:-}" >&2; exit 1; }
+    case "${3:-}" in "$dir"/*) open -R "$3" ;; *) echo "not in Downloads" >&2; exit 1 ;; esac
+    echo '{"message": "Shown in Finder"}' ;;
+  *) echo "usage: addon count | items | act show <file>" >&2; exit 1 ;;
+esac

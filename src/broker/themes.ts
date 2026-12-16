@@ -13,7 +13,7 @@ const BASE = join(ROOT, "src/ui/theme.css");
 // The ids theme.js and add-on pages accept in data-theme.
 const ID = /^[\w-]{1,30}$/;
 
-// A <layer>-- prefix on a file's name, as a sync tool adds, is dropped from its id.
+// A <layer>-- prefix on a file's name, as a setup-sync tool might add, is dropped from its id.
 function found(dir: string): { id: string; path: string }[] {
   let names: string[];
   try { names = readdirSync(dir).filter((n) => n.endsWith(".css")); } catch { return []; }

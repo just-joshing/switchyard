@@ -123,6 +123,12 @@ export function wakeMessage(notice: string): string {
   return `${WAKE_PREFIX}${finishedWork(notice)}. Pick up where you left off: read its result and finish the task.`;
 }
 
+/** The wake message for a background sub-agent that ended its turn while its session was idle. */
+export function subagentWakeMessage(name: string | undefined, agentId: string | undefined): string {
+  const who = `the sub-agent${name ? ` "${name}"` : ""}${agentId ? ` (agent_id ${agentId})` : ""}`;
+  return `${WAKE_PREFIX}${who} ended its turn after yours did. Read its result with read_agent and finish the task.`;
+}
+
 /** Whether another wake fits: at most `max` in the hour before `now`. */
 export function wakeAllowed(times: number[], now: number, max = 3): boolean {
   return times.filter((t) => now - t < 3_600_000).length < max;
@@ -158,7 +164,7 @@ export function withRenameNudge(prompt: string, o: { first: boolean; userNamed?:
   }
   if (o.first) {
     if (o.name && !namedAfterFirstPrompt(o.name, prompt)) return undefined;
-    return `${prompt}\n\n(Switchyard note, not shown to the user: the session list names this session after this message. Call rename_session in this turn with a short name for the task.)`;
+    return `${prompt}\n\n(Switchyard note, not shown to the user: the list names this conversation after this message. Call rename_session in this turn with a short name for the task.)`;
   }
   if (!namedAfterFirstPrompt(o.name, o.firstPrompt)) return undefined;
   return `${prompt}\n\n(Switchyard note, not shown to the user: this session is still named after the user's first message. Call rename_session now with a short name for the task.)`;

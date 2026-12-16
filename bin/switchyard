@@ -2,10 +2,12 @@
 # switchyard - run the broker or its commands. See README.md.
 set -euo pipefail
 # Aerospace and launchd start this with a bare PATH.
-export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 command -v node >/dev/null || PATH="$(dirname "$(ls -d "$HOME"/.nvm/versions/node/*/bin/node | sort -V | tail -1)"):$PATH"
 root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 
+# doctor runs before anything that needs the Copilot SDK, since a missing SDK is one thing it reports.
+[ "${1:-}" = doctor ] && exec node --disable-warning=ExperimentalWarning "$root/src/broker/doctor.ts"
 "$root/scripts/link-sdk.sh"
 if [ "${1:-}" = serve ]; then
   "$root/scripts/install-deps.sh" >/dev/null || echo "switchyard: couldn't install dependencies; the broker tries again every hour" >&2

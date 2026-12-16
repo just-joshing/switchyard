@@ -12,7 +12,7 @@ const { refuse } = await import("../src/broker/server.ts");
 const { SecretRequests, secretRoute } = await import("../src/broker/secret-requests.ts");
 
 const SECRET = "hunter2-correct-horse-9f3a";
-const REF = "op://Example/Search/API";
+const REF = "op://Example/Weather/API";
 const net = { host: "mac.tail1.ts.net", login: "me@github" };
 const LOCAL = { host: `127.0.0.1:${PORT}`, "content-type": "application/json" };
 const PHONE = { host: net.host, "x-forwarded-host": net.host, "tailscale-user-login": "me@github", origin: `https://${net.host}`, "sec-fetch-site": "same-origin", "content-type": "application/json" };
@@ -75,7 +75,7 @@ test("a secret filled from the phone reaches only the command that asked, once, 
     const bad = await b.call("POST", `/api/secret-requests/${card.id}`, PHONE, `{"ref":"${REF}","value":"${SECRET}"`);
     assert.equal(bad.status, 400);
     // The card is for one reference: a fill for another is refused and the request stays open.
-    const other = await b.call("POST", `/api/secret-requests/${card.id}`, PHONE, JSON.stringify({ ref: "op://Example/Catalog/API", value: SECRET }));
+    const other = await b.call("POST", `/api/secret-requests/${card.id}`, PHONE, JSON.stringify({ ref: "op://Example/Maps/API", value: SECRET }));
     assert.equal(other.status, 404);
 
     const fill = await b.call("POST", `/api/secret-requests/${card.id}`, PHONE, JSON.stringify({ ref: REF, value: SECRET }));
@@ -98,7 +98,7 @@ test("only a command on this Mac can ask, never a page or another device", async
   assert.equal((await b.call("POST", "/api/secret-requests", PHONE, body)).status, 403);
   assert.equal((await b.call("POST", "/api/secret-requests", { ...LOCAL, origin: `http://127.0.0.1:${PORT}` }, body)).status, 403);
   assert.equal((await b.call("POST", "/api/secret-requests", { ...PHONE, "tailscale-user-login": "guest@github" }, body)).status, 403);
-  assert.equal((await b.call("POST", "/api/secret-requests", LOCAL, JSON.stringify({ ref: "Example/Search" }))).status, 400);
+  assert.equal((await b.call("POST", "/api/secret-requests", LOCAL, JSON.stringify({ ref: "Example/Weather" }))).status, 400);
   assert.deepEqual(b.requests.list(), []);
   b.close();
 });
@@ -141,7 +141,7 @@ test("once a restart waits on the open cards, new asks get a 503 and the open ca
   const asking = b.call("POST", "/api/secret-requests", LOCAL, JSON.stringify({ ref: REF }));
   const card = await b.opened();
   b.requests.closing = true;
-  assert.equal((await b.call("POST", "/api/secret-requests", LOCAL, JSON.stringify({ ref: "op://Example/Catalog/API" }))).status, 503);
+  assert.equal((await b.call("POST", "/api/secret-requests", LOCAL, JSON.stringify({ ref: "op://Example/Maps/API" }))).status, 503);
   assert.equal((await b.call("POST", `/api/secret-requests/${card.id}`, PHONE, JSON.stringify({ ref: REF, value: SECRET }))).status, 200);
   assert.deepEqual(JSON.parse((await asking).text), { value: SECRET });
 });
@@ -150,14 +150,14 @@ test("a card carries the names the asker looked up, and drops a label it can't s
   const b = await broker();
   t.after(() => { b.closeAll(); b.close(); });
   const idRef = "op://Example/aaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbb";
-  const label = { vault: "Private", item: "Mail", field: "Copilot app password" };
+  const label = { vault: "Example", item: "Mail", field: "App password" };
   for (const [sent, shown] of [
     [label, label],
     [{ ...label, field: "line\nbreak" }, undefined],
     [{ ...label, item: "Bank \u202egnp.exe" }, undefined],
     [{ ...label, item: "x".repeat(121) }, undefined],
-    [{ vault: "Private", item: "Mail" }, undefined],
-    ["Private › Mail", undefined],
+    [{ vault: "Example", item: "Mail" }, undefined],
+    ["Example › Mail", undefined],
   ] as const) {
     const asking = b.call("POST", "/api/secret-requests", LOCAL, JSON.stringify({ ref: idRef, label: sent }));
     const card = await b.opened();

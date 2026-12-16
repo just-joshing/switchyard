@@ -13,8 +13,8 @@ const run = promisify(execFile);
 
 const UI_DIR = join(ROOT, "src/ui");
 const BROKER_DIR = join(ROOT, "src/broker");
-// /next and your own themes count as UI, so open windows pick up a change to them.
-const UI_DIRS = [UI_DIR, join(ROOT, "src/next"), THEMES_DIR];
+// Your own themes count as UI, so open windows pick up a change to them.
+const UI_DIRS = [UI_DIR, THEMES_DIR];
 
 /** A fingerprint of the files directly in a folder; it changes when any of them does. */
 export function fingerprint(dir: string): string {
@@ -83,9 +83,9 @@ export interface UpdateWatch { ui: () => string; close: () => void }
  * broker's code, the runtime host's code or the installed CLI differs from what this broker started
  * with. `runtime` says the runtime has to restart too, not just the broker. A pull or an install
  * writes many files, so each waits for a quiet second before looking, and a restart waits for this
- * broker's own hourly pull to finish installing dependencies.
+ * broker's own hourly pull, when `shouldPull` allows one, to finish installing dependencies.
  */
-export function watchForUpdates(onUi: (version: string) => void, onRestart: (reason: string, runtime: boolean) => void): UpdateWatch {
+export function watchForUpdates(onUi: (version: string) => void, onRestart: (reason: string, runtime: boolean) => void, shouldPull: () => boolean = () => true): UpdateWatch {
   let ui = uiFingerprint(UI_DIRS);
   const broker = fingerprint(BROKER_DIR);
   const host = fingerprint(HOST_DIR);
@@ -105,7 +105,7 @@ export function watchForUpdates(onUi: (version: string) => void, onRestart: (rea
     if (pulling) return;
     pulling = true;
     try {
-      const result = await pullUpstream(ROOT);
+      const result = shouldPull() ? await pullUpstream(ROOT) : "up to date";
       if (result !== "up to date") console.log(`switchyard: upstream ${result}`);
     } catch (e: any) {
       console.error(`switchyard: couldn't pull upstream: ${failure(e)}`);

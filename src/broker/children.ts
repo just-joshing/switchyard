@@ -48,17 +48,23 @@ export function childDoneNote(title: string, id: string, reply: string | undefin
   const whole = `GET http://127.0.0.1:${PORT}/api/sessions/${id}/reply`;
   const shown = !text ? "It ended without a reply." : text.length > REPLY_CHARS ? `Its reply, cut to ${REPLY_CHARS} characters (${whole} returns all of it):\n\n${text.slice(0, REPLY_CHARS)}…` : `Its reply:\n\n${text}`;
   const next = toLead && text
-    ? "Check the result against what you asked for. Then give the user its reply word for word, tables and lists included: don't shorten, merge or reword it. Add at most one line of your own, such as what you checked or what you'll do next. Then compare the goal's unchecked steps against what has landed, and once mem-wait passes, start a worker for every step that's now unblocked or can run alongside the running ones."
+    ? "Check the result against what you asked for. Then give the user its reply word for word, tables and lists included: don't shorten, merge or reword it. Add at most one line of your own, such as what you checked or what you'll do next. Then compare the goal's unchecked steps against what has landed, and start a worker for every step that's now unblocked or can run alongside the running ones."
     : "Check the result against what you asked for before acting on it.";
   const parked = unwoken ? `\n\nHeads up: it says it's waiting on something, but nothing is set to wake it: no schedule, watch, PR watcher, background command or session of its own still running. It stays idle until someone messages it, so check on it yourself or tell it to book a check.` : "";
   return `The session you started, "${title}" (${id}), finished a turn. ${shown}${parked}\n\n${next} ${linkTip(title, id)}`;
 }
 
-const WAITING = /\b(waiting (on|for)|wait(s|ing)? until|still running|(is|are) running|in progress|(once|when|after) (it|they|that|this|the [\w -]{1,40}?) (comes? back|finish(es)?|completes?|reports?|returns?|is done|pass(es)?|lands?)|I'll (check back|come back|follow up))\b/i;
+const WAITING = /\b(waiting (on|for)|I('ll)? wait (on|for)|wait(s|ing)? until|still running|(is|are) running|in progress|(once|when|after) (it|they|that|this|the [\w -]{1,40}?) (comes? back|finish(es)?|completes?|reports?|returns?|is done|pass(es)?|lands?)|I'll (check back|come back|follow up))\b/i;
 
-/** Whether a turn's reply ends by saying it waits on something to finish, as "The review is running. I'll land once it comes back." does. */
+/**
+ * Whether a turn's reply ends by saying it waits on something to finish, as "The review is running. I'll land once it comes back." does.
+ * A reply's "Next:" line says who moves next, so when there is one only it counts: a finished
+ * report's "the live broker is running it" or "while a handover is in progress" isn't a wait.
+ */
 export function saysWaiting(reply: string | undefined): boolean {
-  return !!reply && WAITING.test(reply.trim().slice(-600));
+  if (!reply) return false;
+  const next = reply.match(/^\W*Next:.*$/gim)?.at(-1);
+  return WAITING.test(next ?? reply.trim().slice(-600));
 }
 
 /** What a session hears when one it started asks the user something it might be able to answer. */

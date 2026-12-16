@@ -11,7 +11,7 @@ export interface Tailnet {
   login: string;
 }
 
-const CLIS = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"];
+export const TAILSCALE_CLIS = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"];
 const KEEP_MS = 60_000;
 const run = promisify(execFile);
 
@@ -24,7 +24,7 @@ export function tailnet(): Promise<Tailnet | undefined> {
 }
 
 async function read(): Promise<Tailnet | undefined> {
-  for (const cli of CLIS) {
+  for (const cli of TAILSCALE_CLIS) {
     const out = await run(cli, ["status", "--json", "--peers=false"], { timeout: 5000 }).then((r) => r.stdout, () => undefined);
     if (out !== undefined) return parseStatus(out);
   }
@@ -51,7 +51,7 @@ export async function servedPort(local: number): Promise<number | undefined> {
 }
 
 async function readServe(): Promise<Record<string, unknown> | undefined> {
-  for (const cli of CLIS) {
+  for (const cli of TAILSCALE_CLIS) {
     const out = await run(cli, ["serve", "status", "--json"], { timeout: 5000 }).then((r) => r.stdout, () => undefined);
     if (out !== undefined) { try { return JSON.parse(out); } catch { return undefined; } }
   }

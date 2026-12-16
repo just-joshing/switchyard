@@ -1,4 +1,4 @@
-// Add-ons from folders: tools for the sidebar's icon bar that live outside Switchyard, the way
+// Add-ons from folders: landing spots above the list that live outside Switchyard, the way
 // automations and notices do. Each folder in ADDONS_DIR is one add-on:
 //
 //   addon.json   {"name": "…", "icon": "🧹", "description": "…", "count": true}  (all optional)
@@ -16,7 +16,7 @@
 // `addon count`, else the state's "count", else the number of items.
 //
 // An add-on can be turned off on this Mac (`.disabled.json` beside the state files, never its
-// folder, which a sync tool owns): it stays on the bar, greyed, and none of its scripts run until
+// folder, which may be synced from a setup repo): it stays on the bar, greyed, and none of its scripts run until
 // it's turned on again. Its state is left as it is.
 import { execFile } from "node:child_process";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";

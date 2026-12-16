@@ -4,23 +4,20 @@ import { execFile, spawn } from "node:child_process";
 import { mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { bridgeRestart, KeepAwake, userIdleMs, working } from "./awake.ts";
+import { bridgeRestart, KeepAwake, working } from "./awake.ts";
 import { Automations, DEFAULT_EFFORT, linkedEffortIn, listFolder, runScript, searchGitHub } from "./automations.ts";
 import { nameLinks } from "./github.ts";
 import { Hub } from "./hub.ts";
 import { migrate, reportFile, requestFile, runRequested } from "./migrate.ts";
-import { MorningClock, present, QuietClock } from "./quiet-hours.ts";
-import { servedPort, tailnet } from "./tailnet.ts";
+import { QuietClock } from "./quiet-hours.ts";
 import { Metrics } from "./metrics.ts";
 import { NoticeBoard } from "./notices.ts";
 import { ServerBoard } from "./servers.ts";
-import { HOME, HOST_DIR, PORT, ROOT, STATE_DIR } from "./paths.ts";
+import { HOME, HOST_DIR, PORT, ROOT, STATE_DIR, launchLabel } from "./paths.ts";
 import { alive, descendants, killTree, ownRoots, processTable, ResourceMonitor } from "./resources.ts";
 import { Server } from "./server.ts";
-import { serverPid, stopShells } from "./shells.ts";
 import { Store } from "./store.ts";
-import { attentionNotice, httpPost, keychainTopic, Push } from "./push.ts";
-import { MAIN, namedWindow } from "../ui/links.ts";
+import { LIST, namedWindow } from "../ui/links.ts";
 import { StatusFile } from "./status.ts";
 import { fingerprint, headCommit, newerCli, watchForUpdates } from "./updates.ts";
 
@@ -28,7 +25,7 @@ const run = promisify(execFile);
 const BASE = `http://127.0.0.1:${PORT}`;
 const BROKER_FILE = join(STATE_DIR, "broker.json");
 const RESTART_EXIT = 75;
-const LABEL = "com.just-joshing.switchyard";
+const LABEL = launchLabel();
 
 const [cmd = "open", ...args] = process.argv.slice(2);
 
@@ -41,7 +38,7 @@ switch (cmd) {
   case "install": await install(); break;
   case "migrate": await migrateCommand({ dryRun: args.includes("--dry-run"), reverse: args.includes("--reverse") }); break;
   default:
-    console.log("usage: switchyard [open [window | topic] | serve | status | stop | restart [--runtime] [--now] | install | migrate [--dry-run] [--reverse]]");
+    console.log("usage: switchyard [open [window | topic] | serve | status | stop | restart [--runtime] [--now] | install | doctor | migrate [--dry-run] [--reverse]]");
     process.exit(1);
 }
 
@@ -55,30 +52,17 @@ async function serve(): Promise<void> {
 
   const store = new Store();
   const quietClock = new QuietClock(() => store.settings().quietHours);
-  const morning = new MorningClock(() => store.settings().quietHours);
   const statusFile = new StatusFile(store, () => ({ sessions: hub.summaries(), quietHours: quietClock.quiet, openWindows: server?.openWindowNames() ?? [] }));
   const keepAwake = new KeepAwake(() => working(hub.summaries()), () => store.settings().keepAwake);
   let server: Server;
-  const push = new Push({
-    settings: () => store.settings().push,
-    topic: keychainTopic,
-    idleMs: userIdleMs,
-    base: async () => {
-      const [net, port] = await Promise.all([tailnet(), servedPort(PORT)]);
-      return net && port ? `https://${net.host}${port === 443 ? "" : `:${port}`}` : undefined;
-    },
-    post: httpPost,
-  });
   const broadcast = (msg: Record<string, unknown>) => {
     server?.broadcast(msg);
-    if (msg.type === "attention") void push.send(attentionNotice(msg, store.effort(String(msg.effortId ?? ""))?.name));
     // Streamed rows arrive with every token and never change a session's status.
     if (msg.type !== "items") { statusFile.update(); keepAwake.update(); }
   };
   const resources = new ResourceMonitor((r) => broadcast({ type: "resources", resources: r }), 30, () => process.env.SWITCHYARD_MEMORY_GATE !== "off" && store.settings().memoryGate);
   const metrics = new Metrics();
   const hub = new Hub(store, resources, metrics, broadcast);
-  hub.quietHours = () => quietClock.quiet;
   hub.watches.start();
   // While it's quiet the status file is rewritten at every check, so a session the user was talking
   // to loses its amber in Sketchybar once they've been away for a while.
@@ -86,10 +70,6 @@ async function serve(): Promise<void> {
     const changed = quietClock.check();
     if (changed) broadcast({ type: "quiet-hours", quiet: quietClock.quiet });
     else if (quietClock.quiet) statusFile.update();
-    // On a day quiet hours end, their summary covers the open questions; on others, the morning notice does.
-    const isMorning = morning.check();
-    if (changed && !quietClock.quiet) hub.quietHoursEnded();
-    else if (isMorning) hub.morningNotice();
   };
   const quietTimer = setInterval(checkQuiet, 15_000);
   const notices = new NoticeBoard((n) => broadcast({ type: "notices", notices: n }));
@@ -150,11 +130,8 @@ async function serve(): Promise<void> {
     clearInterval(quietTimer);
     await hub.stop(keepRuntime);
     const table = await processTable();
-    // The host and the shell server were started from here, so they're in this tree until this
-    // process exits. Shells outlive a restart; only stopping Switchyard ends them.
-    const shellServer = serverPid();
-    if (code === 0 && !keepRuntime) await stopShells();
-    const host = new Set([...ownRoots, ...(shellServer ? [shellServer] : [])].flatMap((pid) => [pid, ...descendants(table, pid)]));
+    // The host was started from here, so it's in this tree until this process exits.
+    const host = new Set([...ownRoots].flatMap((pid) => [pid, ...descendants(table, pid)]));
     for (const pid of descendants(table, process.pid)) if (!host.has(pid) && alive(pid)) await killTree(pid);
     if (stillWorking) bridgeRestart();
     store.flush();
@@ -226,7 +203,7 @@ async function serve(): Promise<void> {
   // Code pulled into this clone restarts the broker straight away; a newly installed CLI or a change
   // to the runtime host hands over to a new runtime (see restart). Windows reload themselves when
   // the UI changes.
-  const updates = watchForUpdates((ui) => broadcast({ type: "ui", version: ui }), (reason, runtime) => restart({ runtime }, reason));
+  const updates = watchForUpdates((ui) => broadcast({ type: "ui", version: ui }), (reason, runtime) => restart({ runtime }, reason), () => store.settings().pullUpdates);
   hub.onRuntimeStart = (host, adopted) => {
     console.log(`switchyard: ${adopted ? "attached again to" : "started"} runtime host ${host.pid} (runtime ${host.runtimePid}, Copilot CLI ${host.cli ?? "unknown"})`);
     if (!adopted) return;
@@ -239,10 +216,6 @@ async function serve(): Promise<void> {
   server.notices = notices;
   server.addonFolders = addonFolders;
   server.automations = automations;
-  // Someone waits on a secret card, so it buzzes even in quiet hours when they've been talking to
-  // that session, the way a question does; otherwise it arrives without a sound.
-  server.onSecretRequests = (open) => push.secrets(open, (r) => !quietClock.quiet || present(r.sessionId ? store.session(r.sessionId)?.userAt : undefined, Date.now()));
-  server.testPush = () => push.send({ title: "Switchyard push test: tap to open", body: "Sent from Switchyard's Settings", priority: 3 }, { force: true });
   server.onSettings = () => { keepAwake.check(); hub.keepAllWarm(); checkQuiet(); };
   await server.listen();
   resources.start();
@@ -352,7 +325,7 @@ async function open(windowArg?: string): Promise<void> {
     if (!(await up())) throw new Error(`broker didn't start; see ${join(STATE_DIR, "serve.log")}`);
   }
   // The broker focuses the window if it's open and opens it if not.
-  const window = windowArg ? namedWindow(windowArg) : MAIN;
+  const window = windowArg ? namedWindow(windowArg) : LIST;
   const r = await fetch(`${BASE}/api/windows/${encodeURIComponent(window)}/focus`, { method: "POST" });
   if (!r.ok) throw new Error(`couldn't open window ${window}: HTTP ${r.status}`);
   console.log(`${(await r.json()).opened ? "opened" : "focused"} window ${window}`);

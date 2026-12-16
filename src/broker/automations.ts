@@ -23,7 +23,7 @@ const GITHUB_EVERY_MS = 5 * 60_000;
 const SCRIPT_TIMEOUT_MS = 60_000;
 const SEEN_MAX = 2000;
 const RETRY_AFTER_MS = 15 * 60_000;
-// A per-item run left finished this long, and never taken over by the user, leaves the session list.
+// A per-item run left finished this long, and never taken over by the user, leaves the list.
 const CLOSE_AFTER_MS = 60 * 60_000;
 // Automation runs working at once. More wait for a slot, so a catch-up after sleep can't crowd out
 // the sessions you're working in.
@@ -449,7 +449,7 @@ export class Automations {
 
   /**
    * Closes per-item runs that finished an hour ago and that the user never wrote to or reopened
-   * (answering a run's question doesn't count), so a day of them doesn't pile up in the sidebar. They stay on
+   * (answering a run's question doesn't count), so a day of them doesn't pile up in the list. They stay on
    * the Automations page and in the finder.
    */
   private async closeFinished(a: Automation): Promise<void> {
@@ -619,7 +619,7 @@ export class Automations {
         const name = item ? firstLine(item.text) : `${a.name} · ${at.toLocaleDateString([], { month: "short", day: "numeric" })}`;
         run.sessionId = await this.deps.start(a, effortId, prompt + notes + footer, name);
         s.retryAt = undefined;
-        // The newest run takes the previous one's place in the sidebar; it stays on the Automations page.
+        // The newest run takes the previous one's place in the list; it stays on the Automations page.
         // Runs for separate items each keep their own place.
         const was = !a.each && prev && this.deps.status(prev);
         if (prev && was && !was.closedAt && !active(was) && was.status !== "failed") await this.deps.close(prev).catch(() => {});

@@ -6,7 +6,7 @@
 //             recorded from the conversation. Kept in decisions.jsonl, oldest first.
 // Sessions get the goal and recent decisions in their system note, and a session that's been working
 // while they changed gets the changes with its next message, so nobody asks the user the same thing twice.
-//   area      a long-lived effort (Home, Money) that holds many unrelated topics rather than one
+//   area      a long-lived effort (NAS, Money) that holds many unrelated topics rather than one
 //             outcome. It has no goal, and a session there sees only the decisions from its own thread
 //             (itself, the sessions above it and the ones it started) plus those marked area-wide, so a
 //             media pick doesn't reach a session about Switchyard. Bounded work in an area gets its own effort.
@@ -179,7 +179,7 @@ function line(d: Decision): string {
   return `- ${date}: ${clip(d.text, ANSWER_CHARS)}${d.why ? ` (why: ${clip(d.why, ANSWER_CHARS)})` : ""}${who}`;
 }
 
-const AREA = "This effort is an area: a long-lived place for many unrelated topics, so it has no goal. The decisions below are the ones from this session's thread (itself, the session that started it and the ones it started) and ones marked as applying to the whole area; decisions from other topics here don't apply to you.";
+const AREA = "This effort holds many unrelated conversations, so it has no goal. The decisions below are the ones from this conversation's thread (itself, the session that started it and the ones it started) and ones marked as applying to its whole topic; decisions from other conversations here don't apply to you.";
 const OFFER_OWN_EFFORT = "When the work here turns into something bounded with a clear done-when (ship a feature, fix a bug, finish a migration), move this session into a goal of its own with file_session's newGoal, without asking, and tell the user in one line. Not for a quick task or a question.";
 
 const GOAL_WORK = "Work toward this goal until it's met, without waiting for the user between steps. Ask the user only for a real decision. When a request seems to pull away from the goal, say so in a sentence before going on.";
@@ -234,8 +234,8 @@ export function effortNote(
     return `- ${title ? `${title}: ` : ""}${url}`;
   }));
   if (tools) {
-    parts.push(`When the user settles something in conversation that other sessions here should follow (a direction, a constraint, a choice between options), call record_decision${isArea(effort) ? ", with areaWide only when it applies to every topic in the area" : ""}. Their answers to ask_user and plan approvals are recorded already, unless the answer asks you something back: then record any part it does settle yourself. Your own implementation choices aren't decisions.`);
-    parts.push(`Slack threads and Notebook docs the user shares here are kept on the effort's home page. When you read one that has no name yet above, name it in a few words, or keep another doc or thread the work depends on: POST http://127.0.0.1:${PORT}/api/efforts/${effort.id}/links with JSON {"url", "title"}.`);
+    parts.push(`When the user settles something in conversation that other sessions here should follow (a direction, a constraint, a choice between options), call record_decision${isArea(effort) ? ", with areaWide only when it applies to every conversation on this topic" : ""}. Their answers to ask_user and plan approvals are recorded already, unless the answer asks you something back: then record any part it does settle yourself. Your own implementation choices aren't decisions.`);
+    parts.push(`Slack threads and other docs the user shares here are kept with the effort, and Made here lists them. When you read one that has no name yet above, name it in a few words, or keep another doc or thread the work depends on: POST http://127.0.0.1:${PORT}/api/efforts/${effort.id}/links with JSON {"url", "title"}.`);
     if (effort.goal && !isArea(effort)) parts.push("Call set_goal when the user changes what the effort is for (with why), with steps when the work splits into parts or a step gets done, and with status \"met\" once its done-when is verified. Never mark it met on a guess.");
   }
   return parts.join("\n");
@@ -291,7 +291,7 @@ export function movedNote(
   ].join("\n") + ")";
 }
 
-/** The decisions log, decisions.jsonl in the state folder. A dropped decision stays in the file, with a line that drops it. */
+/** The decisions log, decisions.jsonl in the state folder. Lines that drop a decision or mark it area-wide, written by an earlier Switchyard, still apply. */
 export class Decisions {
   private all: Decision[] = [];
   private readonly file: string;
@@ -339,28 +339,10 @@ export class Decisions {
     appendFileSync(this.file, `${JSON.stringify(full)}\n`);
     return full;
   }
-
-  /** Marks a decision as reaching every session in its area, or only its own thread. Returns it, or nothing if there's no such decision. */
-  setAreaWide(id: string, value: boolean): Decision | undefined {
-    const i = this.all.findIndex((x) => x.id === id);
-    if (i < 0) return undefined;
-    this.all[i] = { ...this.all[i], areaWide: value || undefined };
-    appendFileSync(this.file, `${JSON.stringify({ areaWide: id, value, at: new Date().toISOString() })}\n`);
-    return this.all[i];
-  }
-
-  /** Takes a decision out, for one recorded by mistake. Returns its effort, or nothing if there's no such decision. */
-  drop(id: string): string | undefined {
-    const d = this.all.find((x) => x.id === id);
-    if (!d) return undefined;
-    this.all = this.all.filter((x) => x !== d);
-    appendFileSync(this.file, `${JSON.stringify({ drop: id, at: new Date().toISOString() })}\n`);
-    return d.effortId;
-  }
 }
 
 /** An effort a session could be filed under, as the filing note lists it. */
-export type FilingTarget = { id: string; name: string; scratch?: boolean; area?: boolean; goal?: Goal; under?: string; archivedAt?: string };
+export type FilingTarget = { id: string; name: string; scratch?: boolean; area?: boolean; goal?: Goal; archivedAt?: string };
 
 /** Another open session the filing note lists, so a new one can tell whether it repeats it. */
 export type OpenSession = { id: string; title: string; effort: string; lastActiveAt: string; topic?: string };
@@ -380,25 +362,21 @@ const listed = (heading: string, xs: OpenSession[]) =>
 
 /**
  * Tells a new session to put itself where it belongs once its first reply shows what it's about, so
- * the user can start every session in the same place. Areas and active goals are listed by id.
+ * the user can start every session in the same place. Active goals are listed by id.
  */
 export function filingNote(here: { id: string; name: string }, efforts: FilingTarget[], open: OpenSession[] = [], leads: Record<string, string> = {}, finished: OpenSession[] = []): string {
-  const kept = efforts.filter((e) => !e.archivedAt && tracksGoals(e));
-  const areas = kept.filter(isArea);
-  const goals = kept.filter((e) => !isArea(e) && e.goal?.status === "active").slice(-NOTE_GOALS).reverse();
-  const areaName = (id?: string) => areas.find((a) => a.id === id)?.name;
+  const goals = efforts.filter((e) => !e.archivedAt && tracksGoals(e) && !isArea(e) && e.goal?.status === "active").slice(-NOTE_GOALS).reverse();
   const leadOf = (e: { id: string }) => (leads[e.id] ? `, lead ${leads[e.id]}` : "");
   return [
     `Switchyard files sessions so the user never has to pick where one starts. This one started in "${here.name}". Once you know what it's about (usually after reading the first message), call file_session once, without asking the user.`,
     "First check the open sessions below for one on the same topic. If one is clearly doing this same task (the user likely forgot it, or wants to carry on), hand the task over with `continueIn` and a handoff holding the user's request and anything you found: that session gets it as a message, and this one closes when your turn ends. If one is on a related topic but this is new work, read what it learned (GET http://127.0.0.1:" + PORT + "/api/sessions/<id>/items) before starting, say which session you drew on, and file as below. When unsure whether it's the same task, treat it as new.",
     ...(finished.length ? ["If this is clearly the same task as one of the recently finished conversations below (say, the bug it fixed came back), hand it over the same way with `continueIn`: that reopens it, with its history."] : []),
     "Otherwise use the first of these that fits:",
-    "- It serves one of the active goals below, or is an ongoing topic in one of the areas below. If that effort has a lead (its one conversation with the user, listed below as \"lead <id>\"), hand the task to the lead: `continueIn` the lead's id, with a handoff holding the user's request and anything you found. This session closes when your turn ends, and the user's window follows to the lead. If it has no lead, `to` that effort's id: this session becomes its lead, and carries on with the task there.",
-    "- It's bounded work with a clear done-when (ship a feature, fix a bug, finish a migration, get something working): `newGoal`, with a short name, the goal, its done-when, steps if it splits into parts, and the area it belongs under. This session becomes the new goal's lead.",
-    "- It's a quick question or a one-off: `loose`.",
+    "- It serves one of the active goals below. If that goal has a lead (its one conversation with the user, listed below as \"lead <id>\"), hand the task to the lead: `continueIn` the lead's id, with a handoff holding the user's request and anything you found. This session closes when your turn ends, and the user's window follows to the lead. If it has no lead, `to` that goal's id: this session becomes its lead, and carries on with the task there.",
+    "- It's bounded work with a clear done-when (ship a feature, fix a bug, finish a migration, get something working): `newGoal`, with a short name, the goal, its done-when and steps if it splits into parts. This session becomes the new goal's lead.",
+    "- It's a quick question, a one-off, or ongoing work with no done-when that its topic covers: `loose`.",
     "Tell the user in one line where you filed it or who you handed it to. The move happens when your turn ends, so carry on with the task unless you handed it over.",
-    ...(goals.length ? ["Active goals:", ...goals.map((e) => `- ${e.name} (id ${e.id})${areaName(e.under) ? ` in ${areaName(e.under)}` : ""}${leadOf(e)}: ${clip(e.goal!.text, 160)}`)] : []),
-    ...(areas.length ? ["Areas:", ...areas.map((e) => `- ${e.name} (id ${e.id})${leadOf(e)}`)] : []),
+    ...(goals.length ? ["Active goals:", ...goals.map((e) => `- ${e.name} (id ${e.id})${leadOf(e)}: ${clip(e.goal!.text, 160)}`)] : []),
     ...listed("Open sessions, most recently active first:", open),
     ...listed("Recently finished conversations:", finished),
   ].join("\n");

@@ -201,7 +201,9 @@ Sketchybar workspace labels show each project's rollup: `3 ●2` means running w
 
 There's one window per project, titled `Copilot · <project>`. The app remembers the
 project → workspace mapping and moves new windows with
-`aerospace move-node-to-workspace --window-id`. Another Copilot session app is single-window by construction. That one difference is why it's worth building our own instead of adopting it.
+`aerospace move-node-to-workspace --window-id`. Another Copilot session app we looked at
+is single-window by construction. That one difference
+is why it's worth building our own instead of adopting it.
 
 The UI never calls the browser's `confirm()`, `prompt()` or `alert()`. In an Edge app window they
 open as a separate OS window that can land behind the app or on another AeroSpace workspace, so a
@@ -233,8 +235,8 @@ renderer about 75 MB, or 110 MB with a 600-item thread open. The Copilot runtime
 (1.5 GB that day) dwarfs both, and a front end that hosts sessions in the same runtime pays
 for it too.
 
-Swift was the other option: best native feel and lowest memory, and another Copilot session app is
-Swift. It lost because there's no Swift SDK, the broker has to exist anyway, and canvases,
+Swift was the other option: best native feel and lowest memory, and another Copilot session app
+is Swift. It lost because there's no Swift SDK, the broker has to exist anyway, and canvases,
 Markdown and forms are all web-native. Tauri (the system WebKit in a native shell) stays an
 option if Edge app windows stop fitting.
 
@@ -266,7 +268,8 @@ impossible for anything it starts, and visible for everything else.
 - **Cloud as overflow.** `/cloud owner/repo` starts a session in a Copilot cloud sandbox instead
   of the local runtime (built 2026-12-05; see "How it works" in the README). A session can also be
   sent to Copilot cloud agent (`/delegate` creates a PR from it). The cloud agent works from the repository and whatever the repo configures. It
-  won't have the user's personal instructions and skills, local MCP servers (a Slack or database server, say), local clones or 1Password. Switchyard marks a task cloud-eligible only when it's a
+  won't have the user's personal instructions and skills, local MCP servers (a Slack or database
+  server, say), local clones or 1Password. Switchyard marks a task cloud-eligible only when it's a
   self-contained change to one repo, and says why when it isn't.
 
 ## Iconography
